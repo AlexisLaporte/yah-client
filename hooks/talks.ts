@@ -17,9 +17,9 @@ export async function takeTalk($: any, entry: Entry): Promise<{ turns: Turn[] }>
   return { turns: await turnsOf($, entry) }
 }
 
-// Une session n'est plus regardée : ce qui a été lu d'elle s'oublie.
-export function forgetTalks(watched: string[]) {
-  for (const sid of reads.keys()) if (!watched.includes(sid)) reads.delete(sid)
+// Ce qui a été lu d'une session s'oublie dès que sa copie ne part plus (keep : celles qui partent).
+export function forgetTalks(keep: string[]) {
+  for (const sid of reads.keys()) if (!keep.includes(sid)) reads.delete(sid)
 }
 
 async function turnsOf($: any, { sid, transcript: path }: Entry) {

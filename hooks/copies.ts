@@ -2,15 +2,15 @@ import { entries, isAlive, SID } from './registry'
 import { takeScreen } from './screens'
 import { S } from './state'
 import type { Entry } from './state'
-import { yahDir } from './store'
+import { GROUP, readReleve, renamer, yahDir } from './store'
 import { forgetTalks, takeTalk } from './talks'
-import { exec, readJson, writeAtomic } from './util'
+import { exec, key, readJson, writeAtomic } from './util'
 import { call, isLeaseHolder, isUnreachable, logOnce, yahMachine } from './yah'
 
 // ---------- Copies vers le site ----------
 // Depuis le site de yah, la personne regarde une session, en lecture seule : son écran (screens.ts) ou sa
-// conversation (talks.ts). Le poste seul le permet, copie par copie : coupée par défaut, l'une ne part que si son
-// champ de LOCAL_FILE vaut true ; yah ne le voit ni ne le change. La session qui tient le bail de la machine
+// conversation (talks.ts). Le poste seul le permet, copie par copie : coupée par défaut, l'une ne part que pour
+// les groupes que nomme son champ de LOCAL_FILE ; yah ne le voit ni ne le change. La session qui tient le bail de la machine
 // demande alors à chaque battement lesquelles elle regarde (GET /machines/{m}/{route}) ; tant qu'il y en a, toutes
 // les COPY_MS, elle prend la copie de chacune de cette machine et l'envoie (PUT /machines/{m}/{route}/{sid}) ;
 // 409 : plus personne ne la regarde. Une copie ne passe que par la mémoire : rien sur le disque, rien au journal,
@@ -26,35 +26,54 @@ const OLD_MS = 10 * 60_000
 const WATCHED_STALE_MS = 15_000
 
 // ---------- Le réglage du poste ----------
-// À côté de client.json, et que le poste seul décide : {"screenCopy": true, "talkCopy": true}. Un fichier à part :
-// client.json refuse un champ inconnu, et les versions en service s'y couperaient.
+// À côté de client.json, et que le poste seul décide : {"screenCopy": ["atelier"], "talkCopy": ["atelier"]}, les groupes permis.
+// screenCopy accepte aussi true : toutes les sessions. talkCopy, non : une conversation peut porter ce qu'un masque de
+// secrets ne reconnaît pas. Un fichier à part : client.json refuse un champ inconnu, et les versions en service s'y
+// couperaient.
 const LOCAL_FILE = 'local.json'
 const LOCAL_FIELDS = ['screenCopy', 'talkCopy'] as const
-export type LocalField = (typeof LOCAL_FIELDS)[number]
-const LOCAL = { seen: '', on: [] as LocalField[], uid: '' }
+type LocalField = (typeof LOCAL_FIELDS)[number]
+// Ce qu'un champ permet : des groupes, ou toutes les sessions. Une liste vide : rien.
+type Allowed = string[] | 'all'
+type Local = Record<LocalField, Allowed>
+const NONE: Local = { screenCopy: [], talkCopy: [] }
+const LOCAL = { seen: '', allowed: NONE, uid: '' }
 
-// La copie permise par le poste : son champ vaut true dans LOCAL_FILE. Absent, illisible, autre chose que true, un
-// fichier d'un autre propriétaire que la session ou que d'autres peuvent écrire : coupée (dit une fois). Un champ
+// Ce que le poste permet de copier, d'après LOCAL_FILE. Absent, illisible, d'une autre forme, un fichier d'un autre
+// propriétaire que la session ou que d'autres peuvent écrire : rien (dit une fois). Un champ
 // inconnu est dit une fois sans rien couper, pour qu'un réglage d'une version plus récente n'arrête pas celle-ci.
 // Seul ce que dit un contenu lu est gardé jusqu'au prochain changement du fichier ; un refus tenant au fichier
 // lui-même est relu à chaque fois (chmod ne change ni sa date ni sa taille).
-async function isCopyOn($: any, field: LocalField): Promise<boolean> {
+async function allowedBy($: any, field: LocalField): Promise<Allowed> {
   const path = `${S.home}/.config/yah/${LOCAL_FILE}`
   const stat = await $.fs.stat(path).catch(() => undefined)
   if (stat?.kind !== 'file') {
-    Object.assign(LOCAL, { seen: '', on: [] })
-    return false
+    Object.assign(LOCAL, { seen: '', allowed: NONE })
+    return []
   }
   const seen = `${stat.mtimeMs}:${stat.size}`
   if (seen !== LOCAL.seen) {
-    const on = await readLocal($, path)
-    Object.assign(LOCAL, { seen: on ? seen : '', on: on ?? [] })
+    const allowed = await readLocal($, path)
+    Object.assign(LOCAL, { seen: allowed ? seen : '', allowed: allowed ?? NONE })
   }
-  return LOCAL.on.includes(field)
+  return LOCAL.allowed[field]
 }
 
-// Les copies que le contenu du fichier permet ; undefined, refusé pour le fichier lui-même.
-async function readLocal($: any, path: string): Promise<LocalField[] | undefined> {
+// Les sessions dont la copie est permise. Le groupe est celui où yah range le rôle, d'après la relève, jamais celui
+// que la session déclare : un rôle inconnu de yah, archivé ou transverse, une session sans rôle, n'en ont aucun.
+async function permitted($: any, field: LocalField, here: Entry[]): Promise<Entry[]> {
+  const allowed = await allowedBy($, field)
+  if (allowed === 'all') return here
+  if (!allowed.length) return []
+  const actors = (await readReleve($))?.actors.items ?? {}, current = await renamer($)
+  return here.filter(one => {
+    const actor = one.role ? actors[key(current(one.role))] : undefined
+    return actor?.status === 'active' && !!actor.group && allowed.includes(actor.group)
+  })
+}
+
+// Ce que le contenu du fichier permet ; undefined, refusé pour le fichier lui-même.
+async function readLocal($: any, path: string): Promise<Local | undefined> {
   const uid = await sessionUid($)
   const listed = await exec($, ['ls', '-lLn', path])
   const [mode = '', , owner = ''] = String(listed.stdout).split(/\s+/)
@@ -73,9 +92,17 @@ async function readLocal($: any, path: string): Promise<LocalField[] | undefined
   }
   const unknown = Object.keys(raw).filter(one => !(LOCAL_FIELDS as readonly string[]).includes(one))
   if (unknown.length) await logOnce($, `${path} : champs inconnus de cette version, ignorés : ${unknown.join(', ')}`)
-  const wrong = LOCAL_FIELDS.filter(one => raw[one] !== undefined && typeof raw[one] !== 'boolean')
-  if (wrong.length) await logOnce($, `${path} : ${wrong.join(', ')} : true ou false attendu ; copie coupée`)
-  return LOCAL_FIELDS.filter(one => raw[one] === true)
+  return { screenCopy: await allowedIn($, path, raw, 'screenCopy'), talkCopy: await allowedIn($, path, raw, 'talkCopy') }
+}
+
+// Un champ d'une autre forme, ou un seul nom de groupe impossible, coupe la copie entière.
+async function allowedIn($: any, path: string, raw: any, field: LocalField): Promise<Allowed> {
+  const value = raw[field]
+  if (value === undefined || value === false) return []
+  if (value === true && field === 'screenCopy') return 'all'
+  if (Array.isArray(value) && value.every(one => typeof one === 'string' && GROUP.test(one))) return value
+  await logOnce($, `${path} : ${field} : une liste de groupes attendue${field === 'screenCopy' ? ', ou true' : ''} ; copie coupée`)
+  return []
 }
 
 // L'utilisateur de la session, une fois lu ; vide s'il ne se lit pas.
@@ -131,7 +158,7 @@ export function copiesBeat($: any, now: number) {
 async function askWatched($: any, copy: Copy, now: number) {
   const machine = yahMachine()
   if (!machine) return
-  if (!(await isCopyOn($, copy.field))) {
+  if (!(await allowedBy($, copy.field)).length) {
     copy.watched = []
     return
   }
@@ -165,11 +192,12 @@ async function round($: any) {
     const now = await $.clock.now()
     const isHolder = await isLeaseHolder($)
     for (const copy of COPIES) {
-      if (copy.watched.length && (now - copy.askedAt > WATCHED_STALE_MS || !isHolder || !(await isCopyOn($, copy.field)))) copy.watched = []
+      if (copy.watched.length && (now - copy.askedAt > WATCHED_STALE_MS || !isHolder || !(await allowedBy($, copy.field)).length)) copy.watched = []
     }
     const here = isWatching() ? (await entries($)).filter(one => isAlive(one, now) && one.closedAt === undefined) : []
     const screens = await takeAll($, SCREENS, here)
     const talks = await takeAll($, TALKS, here)
+    forgetTalks(talks.map(one => one.sid))
     // Noter d'abord, envoyer ensuite : une copie ne part jamais sans que sa session le montre ; la note ratée
     // (une erreur), rien ne part.
     await noteWatched($, now, screens.map(one => one.sid), talks.map(one => one.sid))
@@ -179,19 +207,21 @@ async function round($: any) {
   } catch (err: any) {
     if (!isUnreachable(err)) await logOnce($, `copies vers le site : ${err?.message ?? err}`).catch(() => undefined)
   }
-  forgetTalks(TALKS.watched)
   if (!isWatching()) {
+    forgetTalks([])
     ROUND.isRunning = false
     return
   }
   $.clock.after(COPY_MS, () => void round($))
 }
 
-// Les copies des sessions regardées de cette machine, prises en mémoire seulement.
+// Les copies des sessions regardées et permises de cette machine, prises en mémoire seulement.
 async function takeAll($: any, copy: Copy, here: Entry[]): Promise<Taken[]> {
   const taken: Taken[] = []
+  if (!copy.watched.length) return taken
+  const allowed = await permitted($, copy.field, here)
   for (const sid of [...copy.watched]) {
-    const entry = here.find(one => one.sid === sid)
+    const entry = allowed.find(one => one.sid === sid)
     if (!entry) continue
     const body = copy === SCREENS ? await takeScreen($, entry) : await takeTalk($, entry)
     if (body) taken.push({ sid, body })
