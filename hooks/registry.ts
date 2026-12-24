@@ -109,6 +109,7 @@ function entryNow(now: number, mod: string, last: LastTurn): Omit<Entry, 'at'> {
     typedAt: T.personTurnAt || undefined,
     busyAt: busyMark.at,
     turnAt: last.turnAt,
+    refusal: S.refusal,
     mod,
     plugin: PLUGIN,
   }

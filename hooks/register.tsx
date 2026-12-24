@@ -1278,6 +1278,7 @@ export const register: Register = (on, options) => {
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) {
       S.busy = true
+      S.refusal = undefined
       T.turnStartAt = await $.clock.now()
       noteTurnStart(T.turnStartAt)
       await update($, turnOn, () => T.turnStartAt)
@@ -1294,6 +1295,15 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
+  // Claude a refusé ce tour : la raison, pour le réveil qui l'a lancé (wake.ts). Les détails du refus restent hors du registre.
+  on('classic.StopFailure', async ($, e, next) => {
+    if (e.agent_id === undefined) {
+      S.refusal = { at: await $.clock.now(), error: e.error }
+      await writeEntry($).catch(() => undefined)
+    }
+    return next(e)
+  })
+
   on('turn.complete', async ($, e, next) => {
     const out = await next(e)
     if (e.agentId === undefined) {
@@ -1303,6 +1313,7 @@ export const register: Register = (on, options) => {
       // Un tour ouvert par le courrier d'une autre session a répondu à elle, pas à la personne.
       S.doneAt = e.reason === 'aborted' || S.isMailTurn ? undefined : await $.clock.now()
       S.lastTurnAt = await $.clock.now()
+      if (e.reason === 'error') S.refusal ??= { at: S.lastTurnAt, error: 'unknown' }
       // Une demande de prompt.context faite avant ce tour, et toujours sans appel à sa fin : un plugin
       // placé avant le mod l'a sautée, et la session n'a reçu ni sa fiche ni l'annuaire.
       // Un tour sans demande ne dit rien : le moteur n'appelle prompt.context que sur demande.

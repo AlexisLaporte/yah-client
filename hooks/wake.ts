@@ -81,19 +81,52 @@ function awaitedPath() {
   return `${S.base}/yah/reveils-attente.json`
 }
 
-// Un réveil sans aucun tour après WAKE_TURN_MS est dit au journal, une fois. Un tour de toute session du rôle
-// compte : la personne a pu reprendre la conversation sous un autre identifiant.
+// Les réveils dont Claude a refusé le premier tour (rôle → fil:dernier message, session, compte, raison). La demande
+// n'est pas tenue pour réveillée, et n'est pas réessayée d'elle-même : le même compte refuserait encore, et aucun
+// autre ne le remplace. Un message de plus sur le fil la réveille de nouveau.
+type Refused = { mark: string; sid: string; profile: string; error: string; at: number }
+
+function refusedPath() {
+  return `${S.base}/yah/reveils-refuses.json`
+}
+
+async function noteRefused($: any, role: string, refused: Refused) {
+  const woken: Record<string, string> = (await readJson($, wokenPath())) ?? {}
+  await writeAtomic($, refusedPath(), JSON.stringify({ ...(await readJson($, refusedPath())), [role]: refused }))
+  await writeAtomic($, wokenPath(), JSON.stringify(Object.fromEntries(Object.entries(woken).filter(([one]) => one !== role))))
+}
+
+// Un réveil sans aucun tour après WAKE_TURN_MS est dit au journal, une fois ; un réveil dont le tour a été refusé
+// sans que la demande soit lue, dès la fin de ce tour. Un tour de toute session du rôle compte : la personne a pu
+// reprendre la conversation sous un autre identifiant.
 async function checkWoken($: any, now: number, current: (role: string) => string) {
   const awaited: Record<string, ExpectedTurn> = (await readJson($, awaitedPath())) ?? {}
   if (!Object.keys(awaited).length) return
   const listed = await registryEntries($)
+  const headers = [...(await threadHeaders($))]
   const left: Record<string, ExpectedTurn> = {}
   for (const [role, one] of Object.entries(awaited)) {
-    if (listed.some(({ entry }) => entry.role && key(entry.role) === key(current(role)) && (entry.turnAt ?? 0) >= one.at)) continue
+    const turns = listed.map(({ entry }) => entry).filter(entry => entry.role && key(entry.role) === key(current(role)) && (entry.turnAt ?? 0) >= one.at)
+    if (turns.length) {
+      const refused = turns.every(entry => entry.refusal) ? turns[0] : undefined
+      const cause = refused && wakeCause(current(role), headers)
+      // Le tour court encore : sa fin dira s'il a été refusé.
+      if (turns.some(entry => entry.busy && !entry.refusal && isAlive(entry, now))) left[role] = one
+      else if (refused && cause?.id === one.thread) {
+        const { sid, profile, refusal } = refused
+        await noteRefused($, role, { mark: markOf(cause), sid, profile, error: refusal!.error, at: refusal!.at })
+        await logLine($, `réveil de « ${current(role)} » sans effet : Claude a refusé le premier tour de sa session (${sid}), sous le compte « ${profile} » (${refusal!.error}). La demande n° ${one.thread} « ${one.subject} » n'est pas lue ; pas de nouvel essai avant un message de plus`)
+      }
+      continue
+    }
     if (now - one.at < WAKE_TURN_MS) left[role] = one
     else await logOnce($, `réveil de « ${current(role)} » sans effet : ouverte pour n° ${one.thread} « ${one.subject} », sa session (${one.sid}) n'a lancé aucun tour en ${WAKE_TURN_MS / 60_000} minutes. Son onglet attend peut-être une réponse de la personne (compte, dossier à approuver)`)
   }
   if (Object.keys(left).length !== Object.keys(awaited).length) await writeAtomic($, awaitedPath(), JSON.stringify(left))
+}
+
+function markOf(cause: Header): string {
+  return `${cause.id}:${cause.last?.id ?? 0}`
 }
 
 // Les réveils ratés (rôle → l'essai suivant) : une ouverture qui échoue ne compte pas comme un réveil. Le poste
@@ -122,7 +155,7 @@ type Candidate = { entry: Entry; cause: Header; mark: string; isFresh: boolean }
 // transcript, une session neuve prend le rôle, jamais une session plus ancienne du rôle. Le registre retient
 // qu'un transcript existe tant que l'inscription ne change pas, et celle d'une session fermée ne change plus :
 // pour un rôle qu'un fil réveille, le fichier est cherché à l'instant.
-async function candidates($: any, now: number, woken: Record<string, string>, failures: Record<string, Failure>): Promise<{ list: Candidate[]; causes: Record<string, string>; open: Set<string> }> {
+async function candidates($: any, now: number, woken: Record<string, string>, refused: Record<string, Refused>, failures: Record<string, Failure>): Promise<{ list: Candidate[]; causes: Record<string, string>; open: Set<string> }> {
   const headers = await threadHeaders($)
   const local = await registryEntries($)
   // Une session de l'autre machine : son transcript n'est pas ici, sa machine seule la rouvre.
@@ -140,11 +173,11 @@ async function candidates($: any, now: number, woken: Record<string, string>, fa
     if (await archivedOf($, entry)) continue
     const cause = wakeCause(entry.role!, headers)
     if (!cause) continue
-    const mark = `${cause.id}:${cause.last?.id ?? 0}`
+    const mark = markOf(cause)
     causes[role] = mark
     // Après la cause : une session qui vient de se fermer sans avoir lu garde la marque de son réveil.
     if (now - seenAt(entry) < WAKE_SETTLE_MS) continue
-    if (woken[role] === mark) continue
+    if (woken[role] === mark || refused[role]?.mark === mark) continue
     const failed = failures[role]
     if (failed && failed.mark === mark && now < failed.nextAt) continue
     // Quitté par une session depuis : rien de plus ancien ne reprend le rôle, pas même une session neuve.
@@ -184,7 +217,11 @@ export async function wakeForThreads($: any, now: number) {
     const saved: Record<string, string> = (await readJson($, wokenPath())) ?? {}
     const woken = Object.fromEntries(Object.entries(saved).map(([role, mark]) => [key(current(role)), mark]))
     const saidFailures: Record<string, Failure> = Object.fromEntries(Object.entries((await readJson($, failuresPath())) ?? {}).map(([role, one]) => [key(current(role)), one as Failure]))
-    const { list, causes, open } = await candidates($, now, woken, saidFailures)
+    const saidRefused: Record<string, Refused> = Object.fromEntries(Object.entries((await readJson($, refusedPath())) ?? {}).map(([role, one]) => [key(current(role)), one as Refused]))
+    const { list, causes, open } = await candidates($, now, woken, saidRefused, saidFailures)
+    // Un refus s'oublie quand la demande est lue, ou qu'elle a bougé.
+    const refused = Object.fromEntries(Object.entries(saidRefused).filter(([role, one]) => (role in causes ? causes[role] === one.mark : open.has(role))))
+    if (Object.keys(refused).length !== Object.keys(saidRefused).length) await writeAtomic($, refusedPath(), JSON.stringify(refused))
     // Ce qui n'est plus une cause sort de la mémoire des réveils ; un rôle ouvert garde la sienne : la session
     // rouverte (ou neuve, bloquée au démarrage) qui se ferme sans avoir lu n'est pas rouverte pour la même cause.
     const kept = Object.fromEntries(Object.entries(woken).filter(([role]) => role in causes || open.has(role)))

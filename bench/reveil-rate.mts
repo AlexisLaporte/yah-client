@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { check, clock, poste, readJson, run } from './poste.mts'
 import type { Session } from './poste.mts'
-import { addRole, demand, precise, serve } from './yah-simule.mts'
+import { addRole, demand, precise, read, serve } from './yah-simule.mts'
 
 const at = poste(process.env.BENCH_HOME!, 'ici', serve)
 const opened = (what: string) => at.opened().filter(line => line.includes(what)).length
@@ -36,7 +36,7 @@ async function minutes(boss: Session, role: string, count: number) {
 
 await run(async () => {
   addRole('chief alpha', null)
-  for (const role of ['essai tenu', 'essai autre', 'essai neuf', 'essai tard']) addRole(role, 'chief alpha')
+  for (const role of ['essai tenu', 'essai autre', 'essai neuf', 'essai tard', 'essai refus', 'essai passe']) addRole(role, 'chief alpha')
   const boss = await start('chief alpha')
 
   // ---------- Tenue par un processus qui ne bat plus ----------
@@ -101,8 +101,52 @@ await run(async () => {
   await at.wake(boss, 20, [late])
   check('et rien d\'autre ne s\'ouvre ; le journal le dit une fois', opened('--session-id') === 2 && !failure('essai tard') && lines('essai tard').length === 2, [at.opened(), lines('essai tard')])
   await release(process2)
-  // Aucune session de ce banc ne lance de tour après son ouverture : le journal le dit, une fois par rôle ouvert.
+
+  // Aucune des sessions d'avant ne lance de tour après son ouverture : le journal le dit, une fois par rôle ouvert.
   const journal = at.errors().split('\n').filter(Boolean), silent = journal.filter(line => line.includes('sans effet'))
   check('ouverte sans aucun tour après 5 minutes : dit une fois par rôle, avec sa demande', silent.length === 3 && ['autre', 'tenu', 'neuf'].every(name => silent.filter(line => line.includes(`« essai ${name} » sans effet`) && /n° \d+ « demande \d+ »/.test(line)).length === 1), silent)
   check('aucune autre erreur au journal', journal.length - silent.length === 6, at.errors())
+
+  // ---------- Claude refuse le premier tour ----------
+  const refusals = () => { try { return readJson(at.base + '/yah/reveils-refuses.json') } catch { return {} } }
+  // La session rouverte lance son tour ; il court, puis finit, refusé ou non.
+  const turn = async (one: Session, error?: string) => {
+    one.registry.noteTurnStart(Date.now() + clock.late)
+    Object.assign(one.S, { busy: true, refusal: undefined })
+    await at.wake(boss, 1, [one])
+    const isEarly = lines('essai refus').length
+    Object.assign(one.S, { busy: false, refusal: error && { at: Date.now() + clock.late, error } })
+    await at.wake(boss, 1, [one])
+    return isEarly
+  }
+  const refusedSid = at.closed('essai refus', 1)
+  demand('essai refus')
+  await at.pull(boss)
+  await at.wake(boss, 1)
+  const refused = await start('essai refus', refusedSid)
+  const isEarly = await turn(refused, 'billing_error')
+  const said = lines('essai refus')
+  check('refusé : dit une fois, à la fin du tour, avec le compte, la raison et la demande', !isEarly && said.length === 1 && ['« claude »', 'billing_error', '« demande '].every(word => said[0]!.includes(word)), said)
+  check('la demande n\'est pas tenue pour réveillée', !readJson(at.base + '/yah/reveils-fils.json')['essai refus'] && refusals()['essai refus']?.error === 'billing_error', refusals())
+  await at.close(refused)
+  fs.utimesSync(refused.S.transcript, 1, 1)
+  await at.wake(boss, 40)
+  check('pas de nouvel essai en boucle', opened(refusedSid) === 1 && lines('essai refus').length === 1, at.opened())
+  precise('essai refus')
+  await at.pull(boss)
+  await at.wake(boss, 1)
+  check('un message de plus : rouverte, le refus oublié', opened(refusedSid) === 2 && !refusals()['essai refus'], [at.opened(), refusals()])
+  const again = await start('essai refus', refusedSid)
+  await turn(again)
+  check('le tour passe : rien de plus au journal', lines('essai refus').length === 1 && !refusals()['essai refus'], lines('essai refus'))
+  // Refusé après avoir lu : la demande n'attend plus un réveil.
+  const readSid = at.closed('essai passe', 1)
+  demand('essai passe')
+  await at.pull(boss)
+  await at.wake(boss, 1)
+  const reader = await start('essai passe', readSid)
+  read('essai passe')
+  await at.pull(boss)
+  await turn(reader, 'overloaded')
+  check('refusé après lecture : rien au journal', !lines('essai passe').length && !refusals()['essai passe'], lines('essai passe'))
 })

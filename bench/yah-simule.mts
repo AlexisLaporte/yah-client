@@ -23,6 +23,11 @@ export const precise = (role: string) => {
   const one = threads.find(thread => thread.assignee === role), id = ++seq
   Object.assign(one, { seq: id, version: one.version + 1, last: { ...one.last, id, at: now() }, readers: one.readers.map((reader: any) => (reader.actor === role ? { ...reader, unread: reader.unread + 1 } : reader)) })
 }
+// Le rôle a lu sa demande.
+export const read = (role: string) => {
+  const one = threads.find(thread => thread.assignee === role)
+  Object.assign(one, { seq: ++seq, readers: one.readers.map((reader: any) => (reader.actor === role ? { ...reader, upTo: one.last.id, unread: 0 } : reader)) })
+}
 export function serve(method: string, path: string, body: any): { status: number; body?: unknown } {
   const asked = new URL(path, 'http://yah'), since = Number(asked.searchParams.get('since') ?? 0)
   const feed = (part: string, list: any[]) => ({ status: 200, body: { seq, more: false, [part]: list.filter(one => one.seq > since) } })

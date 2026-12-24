@@ -31,6 +31,8 @@ export type Entry = {
   // Le début de son dernier tour. Le profil inscrit est celui de ce tour : une session rouverte sous un autre
   // compte, et qui n'y a rien lancé, garde le sien.
   turnAt?: number
+  // Son dernier tour a été refusé par Claude (abonnement, limite, connexion…) : quand, et la raison, dans le mot du moteur.
+  refusal?: Refusal
   // Lancée en arrière-plan (claude --bg) : pas d'onglet, « claude attach » pour la voir.
   isBackground?: boolean
   // Le processus Claude Code qui la tient : une conversation peut garder son identifiant
@@ -100,6 +102,7 @@ export type Task = {
   // Une demande de « J'attends » : le rôle qui la porte.
   carrier?: string
 }
+export type Refusal = { at: number; error: string }
 export const PRIORITIES = ['P1', 'P2', 'P3'] as const
 export type TaskPriority = (typeof PRIORITIES)[number]
 // unseen : les demandes closes à la fin du tour qui y répondait, réponse à
@@ -137,7 +140,7 @@ export const S: {
   // avant le mod l'a sauté, comme cc-plugin-sec-default sur certains comptes) ; claudeProfile : CLAUDE_PROFILE.
   contextWanted?: number; contextAt?: number; contextCut?: boolean; claudeProfile?: string
   term?: Place; termAt: number; busy: boolean; pendingName?: string; creating?: string; isOneShot?: boolean
-  askingSince?: number; doneAt?: number; renameAt?: number; isMailTurn?: boolean; wokenAt?: number; lastTurnAt?: number; wakeScanAt?: number; mailText?: string
+  askingSince?: number; doneAt?: number; renameAt?: number; isMailTurn?: boolean; wokenAt?: number; lastTurnAt?: number; refusal?: Refusal; wakeScanAt?: number; mailText?: string
   isBackground?: boolean; pid?: number
   // Le dossier de configuration réel de Claude Code pour cette session (CLAUDE_CONFIG_DIR, sinon ~/.claude),
   // et son adresse de pilotage à distance du moment (link.ts).
