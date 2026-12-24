@@ -223,6 +223,26 @@ def test_lost_then_back(desk, reads):
     live(desk, go)
 
 
+@pytest.mark.parametrize("lasted, seconds", [(0.2, 0.5), (60.0, 3)])
+def test_renewed(desk, monkeypatch, lasted, seconds):
+    """Fermée pour être renouvelée : reliée aussitôt ; si elle n'a pas duré, avec le délai d'une panne."""
+    monkeypatch.setattr(main, "LASTED_S", lasted)
+    sid = desk.open()
+
+    async def go(yah):
+        await yah.watch(sid)
+        await yah.until(lambda: yah.of(sid))
+        await asyncio.sleep(0.3)
+        start = time.monotonic()
+        await yah.links[-1].close(4408, "à renouveler")
+        await yah.until(lambda: yah.count == 2, seconds)
+        assert (time.monotonic() - start < 0.5) == (lasted < 1)
+        count = len(yah.got)
+        await yah.watch(sid)
+        await yah.until(lambda: len(yah.got) > count)
+    live(desk, go)
+
+
 def test_ten_a_second_and_the_last(desk):
     sid = desk.open("sh -c 'i=0; while [ $i -lt 3000 ]; do i=$((i+1)); printf \"\\r%s \" $i; sleep 0.005; done; printf fini; cat'")
 

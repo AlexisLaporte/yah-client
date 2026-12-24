@@ -1,11 +1,16 @@
+# Lance la copie installée d'une version donnée, jamais le dossier de travail :
+#   uv tool install "git+https://github.com/AlexisLaporte/yah-client@<commit>#subdirectory=live"
 [Unit]
 Description=yah-live : l'écran des sessions regardées, envoyé à yah en lecture seule
 
 [Service]
-ExecStart=%h/.local/bin/uv run --frozen --no-dev --project /data/harness/yah-client/live yah-live
+ExecStart=%h/.local/bin/yah-live
+Environment=PYTHONDONTWRITEBYTECODE=1
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=%h/.local/state/claude-pool/yah
 UMask=0077
 LimitCORE=0
 MemoryMax=300M

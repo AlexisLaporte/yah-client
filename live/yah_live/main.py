@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 
 from websockets.asyncio.client import ClientConnection, connect
-from websockets.exceptions import WebSocketException
+from websockets.exceptions import ConnectionClosed, WebSocketException
 
 from .mask import hide
 from .permit import SID, Permit, Place, has_tty
@@ -30,6 +30,8 @@ from .tmux import Gone, Shot, shot
 FRAME_S = 0.1  # 10 images par seconde au plus
 CHECK_S = 0.5  # la relecture du réglage, du rôle et du terminal
 RETRY_MAX_S = 30.0
+LASTED_S = 60.0  # une connexion qui a duré : le délai repart de zéro
+RENEW = 4408  # le code par lequel yah ferme la connexion pour qu'elle repasse par son entrée
 WATCH_MAX = 32
 WATCH_S = 60.0  # la durée d'une liste ; yah la répète avant (toutes les 20 s)
 log = logging.getLogger("yah-live")
@@ -179,7 +181,7 @@ async def serve(home: Path) -> None:
     sign.path.unlink(missing_ok=True)  # la note d'un programme tué
     wait = 1.0
     while True:
-        started = time.monotonic()
+        started, is_renewed = time.monotonic(), False
         try:
             async with connect(settings.url, additional_headers=settings.headers, user_agent_header="yah-live/0.1.0", max_size=65536,
                                compression="deflate", open_timeout=10, ping_interval=10, ping_timeout=10, close_timeout=2) as link:
@@ -188,8 +190,12 @@ async def serve(home: Path) -> None:
             reason = "fermée par yah"
         except (OSError, TimeoutError, ValueError, WebSocketException) as error:
             reason = f"{type(error).__name__} : {str(error)[:200]}"
-        if time.monotonic() - started > 60:
+            is_renewed = isinstance(error, ConnectionClosed) and error.rcvd is not None and error.rcvd.code == RENEW
+        if time.monotonic() - started > LASTED_S:
             wait = 1.0
+            if is_renewed:
+                log.info("connexion renouvelée")
+                continue
         log.info("connexion perdue (%s), nouvel essai dans %d s", reason, wait)
         await asyncio.sleep(wait * random.uniform(0.8, 1.0))
         wait = min(wait * 2, RETRY_MAX_S)
