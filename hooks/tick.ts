@@ -4,7 +4,7 @@ import { adoptSession, nameAfterRole, renameWhenFree, retryForkRole, syncGroup }
 import { chime } from './chime'
 import { closeEntry, followState, wakeMarkPath, writeEntry } from './registry'
 import { refreshLink } from './link'
-import { screensBeat } from './screens'
+import { copiesBeat } from './copies'
 import { refreshFiche } from './roles'
 import { S } from './state'
 import { showStatus } from './status'
@@ -111,7 +111,7 @@ async function tickSteps($: any) {
   await wakeForThreads($, now)
   // yah : le travail réseau part à côté, sans retenir le battement.
   await step($, 'yah')
-  if (await yahBeat($, now)) screensBeat($, now)
+  if (await yahBeat($, now)) copiesBeat($, now)
 }
 
 // Rouverte par un réveil (le marqueur posé par wake.ts, avec l'heure du réveil) : elle se refermera seule

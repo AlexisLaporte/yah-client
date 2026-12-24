@@ -1,5 +1,5 @@
 import { archivedNamed, titleOf } from './cards'
-import { isWatched } from './screens'
+import { watchedHere } from './copies'
 import { readReleve } from './store'
 import { twinLabel, twinOf } from './twins'
 import { L, S } from './state'
@@ -10,12 +10,13 @@ import { modStatus } from './version'
 
 // ---------- Ligne sous l'invite ----------
 
-// La ligne sous l'invite : le rôle et le groupe de la session, son écran quand le site de yah le regarde, et une alerte
+// La ligne sous l'invite : le rôle et le groupe de la session, ce que le site de yah en regarde, et une alerte
 // (rôle archivé, fiche introuvable, rôle tenu par une autre session). Les sessions qui
 // attendent la personne sont signalées par les titres d'onglets du terminal.
 export async function showStatus($: any) {
   const next: Status = { group: S.group }
-  if (await isWatched($).catch(() => false)) next.watched = 'écran regardé sur le site de yah'
+  const { isScreen, isTalk } = await watchedHere($)
+  if (isScreen || isTalk) next.watched = `${isScreen && isTalk ? 'écran et conversation regardés' : isTalk ? 'conversation regardée' : 'écran regardé'} sur le site de yah`
   if (S.fiche) {
     const title = titleOf(S.fiche)
     next.role = `${key(title) === key(S.fiche.name) ? title : `${title} (${S.fiche.name})`}${S.fiche.isManager ? ' · manager' : ''}`

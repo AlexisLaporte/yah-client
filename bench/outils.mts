@@ -511,12 +511,12 @@ try {
   for (const k of ['news', 'waiting'] as const) {
     check(`archivage : vue ${k} comme le serveur`, ids(mine2[k]) === ids(srv2[k]), { mod: ids(mine2[k]), yah: ids(srv2[k]) })
   }
-if (fs.existsSync(M + '/screens.ts')) {
+if (fs.existsSync(M + '/copies.ts')) {
   // ---------- Copie d'écran : un yah qui ne la connaît pas encore (404) ----------
-  const screens = await import(M + '/screens')
+  const copies = await import(M + '/copies')
   const logBefore = fs.existsSync(base + '/errors.log') ? fs.readFileSync(base + '/errors.log', 'utf8') : ''
   const toastsBefore = toasts.length
-  screens.screensBeat($, Date.now())
+  copies.copiesBeat($, Date.now())
   await new Promise(r => setTimeout(r, 1500))
   const logAfter = fs.existsSync(base + '/errors.log') ? fs.readFileSync(base + '/errors.log', 'utf8') : ''
   check('écran : yah sans copies (404 du vrai serveur), rien de dit ni de cassé', logAfter === logBefore && toasts.length === toastsBefore, logAfter.slice(logBefore.length))

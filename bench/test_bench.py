@@ -108,3 +108,7 @@ def run_with_yah(name, app_database, machines, tmp_path):
 
 def test_ecriture(tmp_path):
     run("ecriture.mts", tmp_path)
+
+
+def test_conversation(tmp_path):
+    run("conversation.mts", tmp_path)
