@@ -63,6 +63,10 @@ def test_file(tmp_path):
     run("file.mts", tmp_path)
 
 
+def test_tenue(tmp_path):
+    run("tenue.mts", tmp_path)
+
+
 def test_rappel(tmp_path):
     run("rappel.mts", tmp_path)
 

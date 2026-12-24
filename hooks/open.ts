@@ -1,5 +1,6 @@
 import { archivedOf } from './cards'
 import { findDirGroup, groupOfRole } from './groups'
+import { claimOpening, holderOf } from './holder'
 import { entries, entryPath, isAlive, wakeMarkPath, who } from './registry'
 import { S } from './state'
 import type { Entry } from './state'
@@ -64,36 +65,33 @@ async function resumeCommand($: any, entry: Entry): Promise<string> {
   return [...words, 'claude', '--resume', entry.sid].map(quoted).join(' ')
 }
 
+// Ce qui empêche d'ouvrir cette conversation ici ; undefined si elle est libre, et alors réservée :
+// deux sessions qui la voient libre en même temps ne l'ouvrent pas toutes les deux.
+async function blockerOf($: any, entry: Entry): Promise<string | undefined> {
+  const holder = await holderOf($, entry)
+  if (holder) return holder
+  if (!(await claimOpening($, entry.sid))) return 'une ouverture vient d\'être lancée'
+  return undefined
+}
+
 // Rouvre des sessions fermées : en onglets dans la fenêtre où tournait la
 // première, si elle est encore ouverte, sinon dans une fenêtre vivante de son
 // groupe, sinon dans une nouvelle fenêtre.
-// Un processus Claude Code tient encore cette conversation, même si son inscription
-// la dit fermée (battement arrêté) : la rouvrir en ferait un doublon.
-const RECENT_WRITE_MS = 120000
-
-export async function isHeld($: any, entry: Entry): Promise<boolean> {
-  // Une inscription fermée par la session elle-même (session.end) : son processus est fini, son pid a pu resservir.
-  if (entry.pid && !entry.closedAt) {
-    const proc = await exec($, ['sh', '-c', 'tr "\\0" " " < /proc/$1/cmdline', 'sh', String(entry.pid)])
-    if (proc.exitCode === 0 && /claude/.test(proc.stdout)) return true
-  }
-  const out = await exec($, ['pgrep', '-f', `claude.*${entry.sid}`])
-  if (out.exitCode === 0) return true
-  if (!entry.transcript || !(await $.fs.exists(entry.transcript))) return false
-  return (await $.clock.now()) - (await $.fs.stat(entry.transcript)).mtimeMs < RECENT_WRITE_MS
-}
-
 export async function reopen($: any, asked: Entry[]): Promise<string> {
   const list: Entry[] = []
   const refused: string[] = []
   const held: string[] = []
   for (const one of asked) {
-    if (await archivedOf($, one)) refused.push(who(one))
-    else if (await isHeld($, one)) held.push(who(one))
+    if (await archivedOf($, one)) {
+      refused.push(who(one))
+      continue
+    }
+    const holder = await blockerOf($, one)
+    if (holder) held.push(`${who(one)} (${holder})`)
     else list.push(one)
   }
   const note = (refused.length ? ` Non rouvertes, rôle archivé : ${refused.join(', ')}.` : '') +
-    (held.length ? ` Non rouvertes, encore tenues par un processus Claude Code (le mod de cette session ne bat plus, souvent parce qu'une question attend à son écran : elle lira son courrier quand il reprendra) : ${held.join(', ')}.` : '')
+    (held.length ? ` Non rouvertes, déjà ouvertes ici, sans mod qui réponde, souvent parce qu'une question attend à leur écran (elles liront leur courrier ensuite) : ${held.join(', ')}.` : '')
   if (!list.length) throw new Error(`rien à rouvrir.${note}`)
   return (await reopenTabs($, list)) + note
 }
@@ -148,7 +146,8 @@ export async function openFresh($: any, last: Entry, now: number): Promise<strin
   // Une ouverture ratée laisse son inscription : l'essai suivant reprend le même identifiant, et une session
   // partie en retard y trouve son rôle. Jamais deux sessions neuves pour un rôle.
   const isRetry = !last.pid && !last.transcript
-  if (isRetry && (await isHeld($, last))) throw new Error(`session neuve de « ${last.role} » déjà lancée, pas encore démarrée`)
+  const holder = isRetry ? await blockerOf($, last) : undefined
+  if (holder) throw new Error(`session neuve de « ${last.role} » déjà lancée, pas encore démarrée (${holder})`)
   const sid = isRetry ? last.sid : crypto.randomUUID()
   const command = [...account, 'claude', '--session-id', sid].map(quoted).join(' ')
   const entry: Entry = { sid, name: undefined, role: last.role, group: last.group, cwd, profile, transcript: '', busy: false, at: now, mod: last.mod, plugin: last.plugin }
