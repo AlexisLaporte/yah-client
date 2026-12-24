@@ -112,3 +112,7 @@ def test_ecriture(tmp_path):
 
 def test_conversation(tmp_path):
     run("conversation.mts", tmp_path)
+
+
+def test_changement(tmp_path):
+    run("changement.mts", tmp_path)

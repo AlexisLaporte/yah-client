@@ -236,11 +236,16 @@ export async function takeRole($: any, asked: string): Promise<string> {
     throw new Error(`Pas de fiche « ${name} ». Rédige-la avec la personne, ${await howToWrite($, all, name, group)}\n\n${howToSave(name, group, 'son accord')} Puis rappelle cet outil avec name « ${name} ».`)
   }
   if (S.fiche && S.fiche.path === role.path) return `Rôle « ${role.name} » déjà en place.`
+  // D'un groupe à l'autre, la conversation garde ce qu'elle a lu dans l'ancien : la personne le sait avant de
+  // répondre, la session une fois le rôle pris. Un rôle transverse, sans groupe, se dit par son nom.
+  const left = S.fiche && S.fiche.group !== role.group ? S.fiche.group || S.fiche.name : ''
   if (S.fiche) {
-    const answer = await $.ui.ask(`La session demande à quitter le rôle « ${S.fiche.name} » pour « ${role.name} ».`, { options: ['Changer de rôle', 'Garder le rôle'], header: 'Rôle' }).catch(() => 'Garder le rôle')
+    const memory = left ? ` Cette session garde en mémoire ce qu'elle a lu pour « ${left} ». Si ce sont des données de clients, ouvre plutôt une session neuve pour « ${role.name} ».` : ''
+    const answer = await $.ui.ask(`La session demande à quitter le rôle « ${S.fiche.name} » pour « ${role.name} ».${memory}`, { options: ['Changer de rôle', 'Garder le rôle'], header: 'Rôle' }).catch(() => 'Garder le rôle')
     if (answer !== 'Changer de rôle') throw new Error(`La personne garde le rôle « ${S.fiche.name} ».`)
   }
-  return chooseRole($, role.name)
+  const said = await chooseRole($, role.name)
+  return left && S.role === role.name ? `${said}\nTu changes de groupe : ne reprends rien ici de ce que tu as lu pour « ${left} ».` : said
 }
 
 // Adopter un groupe, ou le quitter, sur cette machine ; la personne tranche.
