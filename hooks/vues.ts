@@ -298,9 +298,10 @@ export async function takeReminder($: any): Promise<string | undefined> {
 }
 
 // Au battement, la session au repos : la ligne des Nouvelles, avec le rappel s'il est dû. Rien en pause,
-// ni pendant un tour, ni tant que la ligne d'avant n'a pas eu le sien.
+// ni pendant un tour, ni devant une question à l'écran (elle resterait en file, et se répéterait après un
+// rechargement), ni tant que la ligne d'avant n'a pas eu le sien.
 export async function deliverLine($: any) {
-  if (S.busy || S.isOneShot || !S.isStarted || !S.role || R.isLineOut) return
+  if (S.busy || S.askingSince || S.isOneShot || !S.isStarted || !S.role || R.isLineOut) return
   if (await mailPause($)) return
   const news = await newsLine($)
   if (!news) return

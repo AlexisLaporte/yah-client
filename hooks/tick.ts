@@ -1,6 +1,6 @@
 import { measureMemory } from './memory'
 import { refreshDirectory } from './directory'
-import { adoptSession, nameAfterRole, retryForkRole, syncGroup } from './identity'
+import { adoptSession, nameAfterRole, renameWhenFree, retryForkRole, syncGroup } from './identity'
 import { chime } from './chime'
 import { closeEntry, followState, wakeMarkPath, writeEntry } from './registry'
 import { refreshLink } from './link'
@@ -18,8 +18,6 @@ import { yahBeat } from './yah'
 // ---------- Battement ----------
 
 const TERM_MS = 30000
-// Un /rename lancé attend la fin du tour en cours : on ne le relance qu'après ce délai.
-const RENAME_MS = 60000
 // Une session rouverte par un réveil se referme après ce délai sans activité ni geste de la personne.
 const WOKEN_IDLE_MS = 30 * 60 * 1000
 const WOKEN_MARK_MS = 10 * 60 * 1000
@@ -67,17 +65,6 @@ async function tickSteps($: any) {
   if (sid !== S.sid) await adoptSession($, sid)
   await step($, 'retryForkRole')
   await retryForkRole($)
-  // /rename en plein tour se met en file d'attente : on le lance session libre,
-  // une fois, et on ne le relance que s'il n'a toujours rien donné après RENAME_MS.
-  if (S.pendingName && (await lastTitle($, S.transcript, CHUNK)) === S.pendingName) {
-    S.pendingName = undefined
-    S.renameAt = undefined
-  }
-  if (S.pendingName && !S.busy && (!S.renameAt || now - S.renameAt > RENAME_MS)) {
-    S.renameAt = now
-    // Sans attendre : /rename attend la fin du tour en cours, et le battement ne doit jamais s'arrêter.
-    void $.command.run({ command: 'rename', args: S.pendingName }).catch((err: any) => $.ui.toast(`session : /rename refusé (${String(err)})`))
-  }
   if (now - S.termAt > TERM_MS) {
     S.term = await where($).catch(() => S.term)
     S.termAt = now
@@ -101,6 +88,7 @@ async function tickSteps($: any) {
   }
   await step($, 'followState')
   await followState($)
+  await renameWhenFree($, now)
   await chime($, now)
   await step($, 'writeEntry')
   await refreshLink($)

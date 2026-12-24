@@ -182,6 +182,29 @@ export function nameAfterRename() {
   if (fiche.formerNames.some(one => key(one) === key(S.name ?? ''))) S.pendingName = fiche.name
 }
 
+// Le /rename en attente (pendingName), lancé une fois, session libre. En plein tour ou devant une question à
+// l'écran, Claude Code le mettrait en file : on ne l'y dépose pas, et on ne le relance pas tant que le précédent
+// n'a pas répondu. Sans effet, il repart après RENAME_MS.
+const RENAME_MS = 60000
+let renaming: string | undefined
+
+export async function renameWhenFree($: any, now: number) {
+  if (!S.pendingName) return
+  if ((await lastTitle($, S.transcript, CHUNK)) === S.pendingName) {
+    S.pendingName = undefined
+    S.renameAt = undefined
+    return
+  }
+  const sid = S.sid
+  if (S.busy || S.askingSince || renaming === sid || (S.renameAt && now - S.renameAt <= RENAME_MS)) return
+  S.renameAt = now
+  renaming = sid
+  // Sans attendre : le battement ne doit jamais s'arrêter.
+  void $.command.run({ command: 'rename', args: S.pendingName })
+    .catch((err: any) => $.ui.toast(`session : /rename refusé (${String(err)})`))
+    .finally(() => { if (renaming === sid) renaming = undefined })
+}
+
 // La session change de rôle : un nom qui était celui de l'ancien rôle, même donné par la personne,
 // devient celui du nouveau.
 export function nameAfterRoleChange(before: string | undefined) {

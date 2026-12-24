@@ -59,6 +59,10 @@ def test_masque(tmp_path):
     run("masque.mts", tmp_path)
 
 
+def test_file(tmp_path):
+    run("file.mts", tmp_path)
+
+
 def test_rappel(tmp_path):
     run("rappel.mts", tmp_path)
 
@@ -70,6 +74,8 @@ def test_outils(app_database, machines, tmp_path):
 
 
 @pytest.mark.skipif(importlib.util.find_spec("yah.departures") is None, reason="ce yah ne sait ni renommer ni dater un départ")
+
+
 def test_suivi(app_database, machines, tmp_path):
     here, _ = machines.values()
     seat(here, "essai", *ROLES)
