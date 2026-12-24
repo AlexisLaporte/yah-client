@@ -1,0 +1,15 @@
+[Unit]
+Description=yah-live : l'écran des sessions regardées, envoyé à yah en lecture seule
+
+[Service]
+ExecStart=%h/.local/bin/uv run --frozen --no-dev --project /data/harness/yah-client/live yah-live
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+UMask=0077
+LimitCORE=0
+MemoryMax=300M
+CPUQuota=50%
+
+[Install]
+WantedBy=default.target

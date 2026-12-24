@@ -142,12 +142,29 @@ function watchedPath() {
   return `${yahDir()}/${WATCHED_FILE}`
 }
 
-// Ce que le site regarde de cette session en ce moment : la session du bail vient d'en envoyer la copie.
-export async function watchedHere($: any): Promise<{ isScreen: boolean; isTalk: boolean }> {
-  const seen = await readJson($, watchedPath())
-  const isFresh = typeof seen?.at === 'number' && (await $.clock.now()) - seen.at < WATCHED_STALE_MS
-  const holds = (sids: unknown) => isFresh && Array.isArray(sids) && sids.includes(S.sid)
-  return { isScreen: holds(seen?.sids), isTalk: holds(seen?.talks) }
+// L'écran en direct (live/, un programme à part) : il note de même les sessions regardées, et n'envoie rien d'une
+// session avant qu'elle ait dit, ici, qu'elle le montre sous son invite.
+const LIVE_FILE = 'regardees-direct.json'
+let isLiveSaid = false
+
+// Ce que le site regarde de cette session en ce moment : la session du bail vient d'en envoyer la copie, ou le
+// programme du direct la suit.
+export async function watchedHere($: any): Promise<{ isScreen: boolean; isTalk: boolean; isLive: boolean }> {
+  const now = await $.clock.now()
+  const holds = (seen: any, field: 'sids' | 'talks') =>
+    typeof seen?.at === 'number' && now - seen.at < WATCHED_STALE_MS && Array.isArray(seen[field]) && seen[field].includes(S.sid)
+  const [seen, live] = await Promise.all([readJson($, watchedPath()), readJson($, `${yahDir()}/${LIVE_FILE}`)])
+  const isLive = holds(live, 'sids')
+  return { isScreen: isLive || holds(seen, 'sids'), isTalk: holds(seen, 'talks'), isLive }
+}
+
+// Le signe est sous l'invite (status.tsx) : le programme du direct peut envoyer. Redit à chaque battement, retiré ensuite.
+export async function sayLiveShown($: any, isLive: boolean) {
+  if (!isLive && !isLiveSaid) return
+  const path = `${yahDir()}/regardees-vues/${S.sid}`
+  if (isLive) await writeAtomic($, path, String(await $.clock.now()))
+  else await $.fs.remove(path)
+  isLiveSaid = isLive
 }
 
 async function noteWatched($: any, now: number, sids: string[], talks: string[]) {

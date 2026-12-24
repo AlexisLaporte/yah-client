@@ -1,5 +1,5 @@
 import { archivedNamed, titleOf } from './cards'
-import { watchedHere } from './copies'
+import { sayLiveShown, watchedHere } from './copies'
 import { readReleve } from './store'
 import { twinLabel, twinOf } from './twins'
 import { L, S } from './state'
@@ -15,7 +15,7 @@ import { modStatus } from './version'
 // attendent la personne sont signalées par les titres d'onglets du terminal.
 export async function showStatus($: any) {
   const next: Status = { group: S.group }
-  const { isScreen, isTalk } = await watchedHere($)
+  const { isScreen, isTalk, isLive } = await watchedHere($)
   if (isScreen || isTalk) next.watched = `${isScreen && isTalk ? 'écran et conversation regardés' : isTalk ? 'conversation regardée' : 'écran regardé'} sur le site de yah`
   if (S.fiche) {
     const title = titleOf(S.fiche)
@@ -35,9 +35,11 @@ export async function showStatus($: any) {
   if (pause) next.mail = `courrier en pause depuis ${hhmm(pause.since)}`
   const mod = await modStatus($, () => publishedMod($)).catch((err: any) => `mod yah : ${err?.message ?? err}`)
   if (mod) next.mod = mod
-  if (JSON.stringify(next) === JSON.stringify(L.status)) return
-  L.status = next
-  $.ui.invalidate('ui.render')
+  if (JSON.stringify(next) !== JSON.stringify(L.status)) {
+    L.status = next
+    $.ui.invalidate('ui.render')
+  }
+  await sayLiveShown($, isLive)
 }
 
 export function statusRow($: any, e: any) {

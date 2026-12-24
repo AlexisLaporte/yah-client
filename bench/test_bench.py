@@ -26,7 +26,7 @@ ROLES = ("essai dev", "essai ops", "essai nuit", "essai règles", "essai calculs
 def run(name: str, tmp_path: Path, **env: str) -> None:
     home, mod = tmp_path / "maison", tmp_path / "mod"
     home.mkdir()
-    shutil.copytree(HERE.parent, mod, ignore=shutil.ignore_patterns(".git", "node_modules", "types", "bench"))
+    shutil.copytree(HERE.parent, mod, ignore=shutil.ignore_patterns(".git", ".venv", "node_modules", "types", "bench"))
     # Un substitut de « claude-code » : hors d'une session, le mod n'a pas le vrai.
     shutil.copytree(HERE / "claude-code", mod / "node_modules" / "claude-code")
     done = subprocess.run(["npx", "-y", "tsx", str(HERE / name)], capture_output=True, text=True, timeout=120,
@@ -65,6 +65,10 @@ def test_file(tmp_path):
 
 def test_tenue(tmp_path):
     run("tenue.mts", tmp_path)
+
+
+def test_direct(tmp_path):
+    run("direct.mts", tmp_path)
 
 
 def test_rappel(tmp_path):
