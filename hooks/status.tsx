@@ -15,8 +15,8 @@ import { modStatus } from './version'
 // attendent la personne sont signalées par les titres d'onglets du terminal.
 export async function showStatus($: any) {
   const next: Status = { group: S.group }
-  const { isScreen, isTalk, isLive } = await watchedHere($)
-  if (isScreen || isTalk) next.watched = `${isScreen && isTalk ? 'écran et conversation regardés' : isTalk ? 'conversation regardée' : 'écran regardé'} sur le site de yah`
+  const { isLive, isTalk } = await watchedHere($)
+  if (isLive || isTalk) next.watched = `${isLive && isTalk ? 'écran et conversation regardés' : isTalk ? 'conversation regardée' : 'écran regardé'} sur le site de yah`
   if (S.fiche) {
     const title = titleOf(S.fiche)
     next.role = `${key(title) === key(S.fiche.name) ? title : `${title} (${S.fiche.name})`}${S.fiche.isManager ? ' · manager' : ''}`

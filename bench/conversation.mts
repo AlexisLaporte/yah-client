@@ -8,15 +8,12 @@ import { check, key, poste, readJson, run } from './poste.mts'
 
 const SECRET = 'sesame-1234', ME = 'essai dev'
 type Turn = { who: string; text: string; at: number | null }
-const yah = { watched: [] as string[], screens: [] as string[], put: 204, get: 200 }
-let screens = 0
+const yah = { watched: [] as string[], put: 204, get: 200 }
 const calls: string[] = [], sent: { sid: string; turns: Turn[]; size: number; isNoted: boolean }[] = []
-const noted = () => (fs.existsSync(at.base + '/yah/regardees.json') ? readJson(at.base + '/yah/regardees.json') : { sids: [], talks: [] })
+const noted = () => (fs.existsSync(at.base + '/yah/regardees.json') ? readJson(at.base + '/yah/regardees.json') : { talks: [] })
 const at = poste(process.env.BENCH_HOME!, 'ici', (method, path, body) => {
   calls.push(`${method} ${path}`)
   if (method === 'GET' && path === '/machines/ici/talks') return { status: yah.get, body: { watched: yah.watched } }
-  if (method === 'GET' && path === '/machines/ici/screens') return { status: 200, body: { watched: yah.screens } }
-  if (method === 'PUT' && path.startsWith('/machines/ici/screens/')) { screens++; return { status: 204 } }
   const sid = /^\/machines\/ici\/talks\/(.+)$/.exec(path)?.[1]
   if (method === 'PUT' && sid) {
     sent.push({ sid, turns: body.turns, size: Buffer.byteLength(JSON.stringify(body)), isNoted: noted().talks.includes(sid) })
@@ -125,7 +122,7 @@ await run(async () => {
   console.log(`      coût d'un battement, copies coupées : ${cost.calls} appel(s)`)
   allow({ screenCopy: true })
   await beat()
-  check('permettre l\'écran ne permet pas la conversation', calls.join() === 'GET /machines/ici/screens' && !sent.length, calls)
+  check('permettre l\'écran ne permet pas la conversation', !calls.length && !sent.length, calls)
   allow({ talkCopy: 'atelier' })
   await beat()
   check('talkCopy qui n\'est pas une liste : coupée, et dit', !calls.length && at.errors().includes('talkCopy'), calls)
@@ -160,11 +157,11 @@ await run(async () => {
   const status = await import(dir + '/status.tsx'), state = await import(dir + '/state.ts')
   await status.showStatus(me.$)
   const alone = state.L.status.watched
-  yah.screens = [sid]
-  fs.writeFileSync(at.base + '/yah/regardees.json', JSON.stringify({ at: Date.now(), sids: [sid], talks: [sid] }))
+  fs.writeFileSync(at.base + '/yah/regardees.json', JSON.stringify({ at: Date.now(), talks: [sid] }))
+  fs.writeFileSync(at.base + '/yah/regardees-direct.json', JSON.stringify({ at: Date.now(), sids: [sid] }))
   await status.showStatus(me.$)
   check('la session le dit sous son invite', alone === 'conversation regardée sur le site de yah' && state.L.status.watched === 'écran et conversation regardés sur le site de yah', [alone, state.L.status.watched])
-  yah.screens = []
+  fs.unlinkSync(at.base + '/yah/regardees-direct.json')
 
   const kept = fs.readFileSync(path)
   fs.unlinkSync(path); await again()
@@ -187,38 +184,35 @@ await run(async () => {
   fs.chmodSync(at.base + '/yah/regardees.json', 0o755); fs.rmSync(at.base + '/yah/regardees.json', { recursive: true })
   yah.watched = []; await beat(); await again()
 
-  // ---------- Les groupes permis, la même règle pour les deux copies ----------
-  // La même session, avec un terminal ; un tour de boucle, puis plus personne ne regarde.
-  const entryPath = `${at.base}/sessions/${sid}.json`, adapter = at.B + '/adaptateur-ecran'
-  fs.writeFileSync(adapter, '#!/bin/sh\ncat >/dev/null\n[ "$1" = screen ] && echo "un écran"\n', { mode: 0o755 })
-  me.$.env.get = async (name: string) => (name === 'SESSION_TERMINAL' ? adapter : undefined)
-  const put = (more: any) => fs.writeFileSync(entryPath, JSON.stringify({ ...readJson(entryPath), at: Date.now(), closedAt: undefined, role: ME, roleAt: 1, group: 'atelier', term: { place: { kind: 'essai' }, window: '', order: 0 }, ...more }))
+  // ---------- Les groupes permis ----------
+  // La même session ; un tour de boucle, puis plus personne ne regarde.
+  const entryPath = `${at.base}/sessions/${sid}.json`
+  const put = (more: any) => fs.writeFileSync(entryPath, JSON.stringify({ ...readJson(entryPath), at: Date.now(), closedAt: undefined, role: ME, roleAt: 1, group: 'atelier', ...more }))
   const left = async (act?: () => void) => {
-    yah.watched = yah.screens = [sid]
-    const talks = sent.length, before = screens
+    yah.watched = [sid]
+    const before = sent.length
     await beat(); act?.()
-    const first = [sent.length - talks, screens - before]
+    const first = sent.length - before
     await again()
-    const all = [sent.length - talks, screens - before], shown = [noted().talks.length, noted().sids.length]
-    yah.watched = yah.screens = []; await beat(); await again()
-    return { first: first.join(), then: all.map((one, i) => one - first[i]!).join(), shown: shown.join() }
+    const then = sent.length - before - first, shown = noted().talks.length
+    yah.watched = []; await beat(); await again()
+    return { first, then, shown }
   }
   const G = ['atelier']
-  const cases: [string, any, any[], any, string][] = [
-    ['les deux permises pour son groupe : les deux partent', { talkCopy: G, screenCopy: G }, [{ name: ME, group: 'atelier' }], {}, '1,1'],
-    ['une seule permise pour son groupe', { talkCopy: G, screenCopy: ['jardin'] }, [{ name: ME, group: 'atelier' }], {}, '1,0'],
-    ['réglage absent', {}, [{ name: ME, group: 'atelier' }], {}, '0,0'],
-    ['liste vide', { talkCopy: [], screenCopy: [] }, [{ name: ME, group: 'atelier' }], {}, '0,0'],
-    ['true : tous les écrans comme avant, aucune conversation', { talkCopy: true, screenCopy: true }, [{ name: ME, group: 'jardin' }], {}, '0,1'],
-    ['screenCopy true, session sans rôle : son écran comme avant', { screenCopy: true }, [], { role: undefined }, '0,1'],
-    ['une liste avec autre chose qu\'un nom de groupe', { talkCopy: ['atelier', '*'], screenCopy: ['atelier', 3] }, [{ name: ME, group: 'atelier' }], {}, '0,0'],
-    ['groupe non listé dans yah, même si la session déclare un groupe listé', { talkCopy: G, screenCopy: G }, [{ name: ME, group: 'jardin' }], {}, '0,0'],
-    ['rôle transverse', { talkCopy: G, screenCopy: G }, [{ name: ME, group: null }], {}, '0,0'],
-    ['« _ » dans la liste n\'ouvre pas les transverses', { talkCopy: ['_'], screenCopy: ['_'] }, [{ name: ME, group: null }], {}, '0,0'],
-    ['session sans rôle', { talkCopy: G, screenCopy: G }, [{ name: ME, group: 'atelier' }], { role: undefined }, '0,0'],
-    ['rôle que yah ne connaît pas', { talkCopy: G, screenCopy: G }, [{ name: 'essai ops', group: 'atelier' }], {}, '0,0'],
-    ['rôle archivé', { talkCopy: G, screenCopy: G }, [{ name: ME, group: 'atelier', status: 'archived' }], {}, '0,0'],
-    ['rôle renommé, sous son ancien nom', { talkCopy: G, screenCopy: G }, [{ name: 'essai nuit', group: 'atelier', formerNames: [ME] }], {}, '1,1'],
+  const cases: [string, any, any[], any, number][] = [
+    ['permise pour son groupe : elle part', { talkCopy: G }, [{ name: ME, group: 'atelier' }], {}, 1],
+    ['permise pour un autre groupe', { talkCopy: ['jardin'] }, [{ name: ME, group: 'atelier' }], {}, 0],
+    ['réglage absent', {}, [{ name: ME, group: 'atelier' }], {}, 0],
+    ['liste vide', { talkCopy: [] }, [{ name: ME, group: 'atelier' }], {}, 0],
+    ['true n\'est pas une liste', { talkCopy: true }, [{ name: ME, group: 'atelier' }], {}, 0],
+    ['une liste avec autre chose qu\'un nom de groupe', { talkCopy: ['atelier', '*'] }, [{ name: ME, group: 'atelier' }], {}, 0],
+    ['groupe non listé dans yah, même si la session déclare un groupe listé', { talkCopy: G }, [{ name: ME, group: 'jardin' }], {}, 0],
+    ['rôle transverse', { talkCopy: G }, [{ name: ME, group: null }], {}, 0],
+    ['« _ » dans la liste n\'ouvre pas les transverses', { talkCopy: ['_'] }, [{ name: ME, group: null }], {}, 0],
+    ['session sans rôle', { talkCopy: G }, [{ name: ME, group: 'atelier' }], { role: undefined }, 0],
+    ['rôle que yah ne connaît pas', { talkCopy: G }, [{ name: 'essai ops', group: 'atelier' }], {}, 0],
+    ['rôle archivé', { talkCopy: G }, [{ name: ME, group: 'atelier', status: 'archived' }], {}, 0],
+    ['rôle renommé, sous son ancien nom', { talkCopy: G }, [{ name: 'essai nuit', group: 'atelier', formerNames: [ME] }], {}, 1],
   ]
   for (const [label, setting, rows, entry, wanted] of cases) {
     allow(setting); file(rows); put(entry)
@@ -226,16 +220,16 @@ await run(async () => {
     check(`groupes : ${label}`, got.first === wanted && got.then === wanted && got.shown === wanted, got)
   }
   const stops = async (label: string, act: () => void) => {
-    allow({ talkCopy: G, screenCopy: G }); file([{ name: ME, group: 'atelier' }]); put({})
+    allow({ talkCopy: G }); file([{ name: ME, group: 'atelier' }]); put({})
     const got = await left(act)
-    check(`pendant qu'on la regarde, ${label} : plus rien ne part, le signe s'en va`, got.first === '1,1' && got.then === '0,0' && got.shown === '0,0', got)
+    check(`pendant qu'on la regarde, ${label} : plus rien ne part, le signe s'en va`, got.first === 1 && got.then === 0 && got.shown === 0, got)
   }
   await stops('son rôle passe dans un groupe non listé', () => file([{ name: ME, group: 'jardin' }]))
   await stops('elle prend un rôle d\'un groupe non listé', () => { file([{ name: ME, group: 'atelier' }, { name: 'essai ops', group: 'jardin' }]); put({ role: 'essai ops' }) })
   await stops('elle n\'a plus de rôle', () => put({ role: undefined }))
-  await stops('son groupe quitte la liste', () => allow({ talkCopy: ['jardin'], screenCopy: ['jardin'] }))
-  fs.unlinkSync(at.base + '/yah/releve.json'); allow({ talkCopy: G, screenCopy: G }); put({})
-  check('groupes : sans relève de yah, rien ne part', (await left()).first === '0,0')
+  await stops('son groupe quitte la liste', () => allow({ talkCopy: ['jardin'] }))
+  fs.unlinkSync(at.base + '/yah/releve.json'); allow({ talkCopy: G }); put({})
+  check('groupes : sans relève de yah, rien ne part', (await left()).first === 0)
 
   // ---------- Depuis quand la session tient ce rôle dans ce groupe ----------
   // La même conversation à chaque fois : un échange d'il y a une heure, un d'il y a une minute.

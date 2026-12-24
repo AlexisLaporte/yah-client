@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Adaptateur de terminal du mod « yah », pour tmux : une machine sans écran.
 
-Même contrat que terminals/kitty (where, close, open, screen ; voir son en-tête). Une
+Même contrat que terminals/kitty (where, close, open, restart ; voir son en-tête). Une
 session tmux par session Claude Code, nommée d'après son rôle (« name » de
 chaque onglet demandé) : un gestionnaire de sessions peut en faire un onglet
 chacune chez la personne (YAH_ON_OPEN). Un nom ne garde que lettres, chiffres, espace, - et _
@@ -28,8 +28,6 @@ chacune chez la personne (YAH_ON_OPEN). Un nom ne garde que lettres, chiffres, e
           (~/.local/state par défaut), ajoute à son fichier a-ouvrir une ligne
           par session ouverte. Retiré quand plus aucune session n'est
           antérieure au réglage de YAH_ON_OPEN.
-  screen  le texte visible du volet tmux de la session (capture-pane -p, sans
-          couleurs) ; sa fenêtre, pour une place notée avant que « pane » y soit.
   restart relance la commande dans le volet de la session (respawn-pane -k) :
           même session tmux, mêmes clients attachés.
 """
@@ -139,12 +137,6 @@ def close(place):
     tmux(place["socket"], "kill-window", "-t", place["window"])
 
 
-def screen(place):
-    if started(place["server"]) != place["started"]:
-        sys.exit("le serveur tmux de cette session n'est plus là")
-    sys.stdout.write(tmux(place["socket"], "capture-pane", "-p", "-t", place.get("pane") or place["window"]))
-
-
 def detached(command):
     """Le serveur tmux, s'il naît de cet appel, ne doit pas mourir avec la session qui l'ouvre."""
     if shutil.which("systemd-run") and subprocess.run(["systemctl", "--user", "is-system-running"], capture_output=True).returncode in (0, 1):
@@ -216,12 +208,10 @@ def main():
         close(json.load(sys.stdin))
     elif command == "open":
         open_tabs(json.load(sys.stdin))
-    elif command == "screen":
-        screen(json.load(sys.stdin))
     elif command == "restart":
         restart(json.load(sys.stdin))
     else:
-        sys.exit(f"usage : {sys.argv[0]} where | close | open | screen | restart (JSON sur l'entrée)")
+        sys.exit(f"usage : {sys.argv[0]} where | close | open | restart (JSON sur l'entrée)")
 
 
 if __name__ == "__main__":
