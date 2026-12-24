@@ -21,8 +21,9 @@ export type TextKind = 'card' | 'brief' | 'current'
 export type Text = { kind: TextKind; owner: string; version: number; body: string; machine?: string; role?: string; at?: number }
 // Un rôle de yah, actif ou archivé ; group null : transverse. manages : un rôle qui a des rôles actifs
 // sous lui, ou qui n'a pas de manager (yah le calcule). formerNames : ses anciens noms, qu'aucun autre rôle ne reprend ;
-// absent d'un cache écrit par un mod qui ne les lisait pas.
-export type ActorRow = { name: string; group: string | null; manager: string | null; status: 'active' | 'archived'; manages: boolean; formerNames?: string[] }
+// absent d'un cache écrit par un mod qui ne les lisait pas. groupAt : quand cette machine l'a vu dans ce groupe pour la
+// première fois sans l'avoir vu ailleurs depuis (noteGroups).
+export type ActorRow = { name: string; group: string | null; manager: string | null; status: 'active' | 'archived'; manages: boolean; formerNames?: string[]; groupAt?: number }
 export type ProjectRow = { name: string; status: 'active' | 'archived'; folder: string | null }
 // Une relève : le repère de yah (since), la dernière relève complète (fullAt), et ce qu'elle tient, par clé.
 export type Feed<T> = { since: number; fullAt: number; items: Record<string, T> }
@@ -112,6 +113,15 @@ export function followRenames(releve: Releve) {
   const current = (name: string) => renamed.get(key(name)) ?? name
   for (const [id, one] of Object.entries(actors.items)) if (one.manager !== null) actors.items[id] = { ...one, manager: current(one.manager) }
   for (const [id, one] of Object.entries(texts.items)) if (one.role) texts.items[id] = { ...one, role: current(one.role) }
+}
+
+// Date chaque rôle dans son groupe : l'heure de la relève précédente s'il n'en a pas bougé, sinon maintenant.
+export function noteGroups(before: Record<string, ActorRow>, releve: Releve, now: number) {
+  const { items } = releve.actors
+  for (const [id, one] of Object.entries(items)) {
+    const known = [one.name, ...(one.formerNames ?? [])].map(name => before[key(name)]).find(Boolean)
+    items[id] = { ...one, groupAt: known?.group === one.group && known.groupAt ? known.groupAt : now }
+  }
 }
 
 // Change quand le cache ou la liste des groupes adoptés change : pour qui garde ce qu'il en a tiré.

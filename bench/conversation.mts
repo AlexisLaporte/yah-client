@@ -22,6 +22,7 @@ const at = poste(process.env.BENCH_HOME!, 'ici', (method, path, body) => {
     sent.push({ sid, turns: body.turns, size: Buffer.byteLength(JSON.stringify(body)), isNoted: noted().talks.includes(sid) })
     return { status: yah.put, body: { detail: 'essai' } }
   }
+  if (method === 'GET' && path.startsWith('/sessions')) return { status: 200, body: { seq: 1, machines: [] } }
   return { status: 404, body: {} }
 })
 
@@ -39,9 +40,9 @@ const QUESTION = { questions: [{ question: 'Quelle couleur ?', header: 'Couleur'
 
 await run(async () => {
   const talk = await import(process.env.BENCH_MOD! + '/hooks/talk.ts')
-  const turnsOf = (text: string): Turn[] => { const one = talk.newTalk(); for (const line of text.split('\n')) talk.addLine(one, line); return talk.turnsToSend(one) }
-  const shown = (text: string) => turnsOf(text).map(one => `${one.who}: ${one.text}`)
-  const same = (label: string, text: string, wanted: string[]) => { const got = shown(text); check(label, JSON.stringify(got) === JSON.stringify(wanted), got) }
+  const turnsOf = (text: string, since = 0): Turn[] => { const one = talk.newTalk(since); for (const line of text.split('\n')) talk.addLine(one, line); return talk.turnsToSend(one) }
+  const shown = (text: string, since = 0) => turnsOf(text, since).map(one => `${one.who}: ${one.text}`)
+  const same = (label: string, text: string, wanted: string[], since = 0) => { const got = shown(text, since); check(label, JSON.stringify(got) === JSON.stringify(wanted), got) }
 
   // ---------- Les tours ----------
   same('la personne, sans les rappels du système ni les balises d\'un collage', typed(`Bonjour<system-reminder>\nrappel ${SECRET}\n</system-reminder> et <pasted_content id="a1">un collage</pasted_content>`), ['person: Bonjour et un collage'])
@@ -63,6 +64,18 @@ await run(async () => {
 
   // ---------- La question : au transcript une fois répondue seulement ----------
   same('une question répondue compte comme un geste, sans son texte', tool('AskUserQuestion', QUESTION, 'q1') + result('q1', 'Bleu'), ['step: 1 geste : 1 question posée'])
+
+  // ---------- Rien d'antérieur à la prise du rôle ----------
+  const time = (s: number) => new Date(1_600_000_000_000 + s * 1000).toISOString(), LIMIT = 1_600_000_000_000 + 100_000
+  const when = (s: number, line: string) => JSON.stringify({ ...JSON.parse(line), timestamp: time(s) }) + '\n'
+  const before = when(10, typed('AVANT')) + when(20, wrote('AVANT', 'a1')) + when(30, tool('Bash', {}, 'b1')) + when(31, result('b1', 'x'))
+  same('ce qui précède la prise du rôle ne part pas', before + when(110, typed('Après')) + when(111, wrote('Fait')), ['person: Après', 'session: Fait'], LIMIT)
+  same('un message tapé avant, traité après', before + when(120, typed('AVANT', { promptSource: 'queued', sentAtMs: LIMIT - 5000 })) + when(121, wrote('AVANT')) + when(130, typed('Après')), ['person: Après'], LIMIT)
+  same('un message mis en file sans l\'heure de sa frappe', when(120, typed('AVANT', { promptSource: 'queued' })) + when(130, typed('Après', { promptSource: 'queued', sentAtMs: LIMIT + 25_000 })), ['person: Après'], LIMIT)
+  same('un message tapé pendant un tour, avant la prise, écrit après', when(110, typed('Après')) + when(90, row({ type: 'attachment', attachment: { type: 'queued_command', prompt: 'AVANT', origin: { kind: 'human' } } })), ['person: Après'], LIMIT)
+  same('une réponse commencée avant et finie après, même coupée par un résultat', when(90, typed('AVANT')) + when(105, wrote('AVANT', 'm1')) + when(106, result('z', 'x')) + when(107, wrote('AVANT', 'm1')) + when(108, wrote('Après', 'm2')), ['session: Après'], LIMIT)
+  same('un résumé de contexte ne rouvre rien', before + when(140, typed('AVANT', { origin: undefined, isCompactSummary: true })) + when(15, typed('AVANT')) + when(16, wrote('AVANT')) + when(150, typed('Après')), ['person: Après'], LIMIT)
+  same('une ligne sans heure lisible', row({ type: 'user', origin: { kind: 'human' }, message: { content: 'AVANT' }, timestamp: 'hier' }), [], LIMIT)
 
   // ---------- Les plafonds ----------
   const many = turnsOf(Array.from({ length: 60 }, (_, i) => wrote(`n${i}`)).join(''))
@@ -89,7 +102,7 @@ await run(async () => {
   let moves = 0
   const file = (rows: any[]) => {
     const path = at.base + '/yah/releve.json', feed = (items: any) => ({ since: 1, fullAt: 1, items })
-    fs.writeFileSync(path, JSON.stringify({ source: 'essai', texts: feed({}), projects: feed({}), actors: feed(Object.fromEntries(rows.map(one => [key(one.name), { manager: null, status: 'active', manages: false, formerNames: [], ...one }]))) }))
+    fs.writeFileSync(path, JSON.stringify({ source: 'essai', texts: feed({}), projects: feed({}), actors: feed(Object.fromEntries(rows.map(one => [key(one.name), { manager: null, status: 'active', manages: false, formerNames: [], groupAt: 1, ...one }]))) }))
     fs.utimesSync(path, 1_700_000_000 + ++moves, 1_700_000_000 + moves)
   }
   file([{ name: ME, group: 'atelier' }])
@@ -101,7 +114,7 @@ await run(async () => {
   const beat = async () => { fs.writeFileSync(at.base + '/yah/leader.json', JSON.stringify({ sid: me.S.sid, at: Date.now() })); calls.length = 0; Object.assign(cost, { calls: 0, bytes: 0 }); copies.copiesBeat(me.$, Date.now()); await pause() }
   const path = `${at.B}/transcripts/long.jsonl`
   fs.writeFileSync(path, wrote('Trop ancien') + (tool('Bash', { command: SECRET }, 'g') + result('g', `${SECRET} ${'x'.repeat(100_000)}`)).repeat(120) + Array.from({ length: 50 }, (_, i) => typed(`Demande ${i} é`) + wrote(`Réponse ${i}`)).join('') + tools)
-  Object.assign(me.S, { transcript: path, group: 'atelier' })
+  Object.assign(me.S, { transcript: path, group: 'atelier', roleAt: 1 })
   await me.registry.writeEntry(me.$)
   const sid = me.S.sid
   yah.watched = [sid]
@@ -179,7 +192,7 @@ await run(async () => {
   const entryPath = `${at.base}/sessions/${sid}.json`, adapter = at.B + '/adaptateur-ecran'
   fs.writeFileSync(adapter, '#!/bin/sh\ncat >/dev/null\n[ "$1" = screen ] && echo "un écran"\n', { mode: 0o755 })
   me.$.env.get = async (name: string) => (name === 'SESSION_TERMINAL' ? adapter : undefined)
-  const put = (more: any) => fs.writeFileSync(entryPath, JSON.stringify({ ...readJson(entryPath), at: Date.now(), closedAt: undefined, role: ME, group: 'atelier', term: { place: { kind: 'essai' }, window: '', order: 0 }, ...more }))
+  const put = (more: any) => fs.writeFileSync(entryPath, JSON.stringify({ ...readJson(entryPath), at: Date.now(), closedAt: undefined, role: ME, roleAt: 1, group: 'atelier', term: { place: { kind: 'essai' }, window: '', order: 0 }, ...more }))
   const left = async (act?: () => void) => {
     yah.watched = yah.screens = [sid]
     const talks = sent.length, before = screens
@@ -223,8 +236,60 @@ await run(async () => {
   await stops('son groupe quitte la liste', () => allow({ talkCopy: ['jardin'], screenCopy: ['jardin'] }))
   fs.unlinkSync(at.base + '/yah/releve.json'); allow({ talkCopy: G, screenCopy: G }); put({})
   check('groupes : sans relève de yah, rien ne part', (await left()).first === '0,0')
-  allow({ talkCopy: G })
 
+  // ---------- Depuis quand la session tient ce rôle dans ce groupe ----------
+  // La même conversation à chaque fois : un échange d'il y a une heure, un d'il y a une minute.
+  const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString()
+  const line = (min: number, text: string) => JSON.stringify({ type: 'user', origin: { kind: 'human' }, message: { content: text }, timestamp: ago(min) }) + '\n'
+  const talked = fs.readFileSync(path)
+  const seen = async (roleAt: number | undefined, groupAt: number | undefined) => {
+    fs.writeFileSync(path, line(60, 'ancien') + line(1, 'récent')); allow({ talkCopy: G })
+    file([{ name: ME, group: 'atelier', groupAt }]); put({ roleAt })
+    await left()
+    return sent.at(-1)!.turns.map(one => one.text).join()
+  }
+  const HALF = Date.now() - 30 * 60_000, DAY = Date.now() - 86_400_000
+  const got = [await seen(DAY, DAY), await seen(HALF, DAY), await seen(DAY, HALF), await seen(undefined, DAY), await seen(DAY, undefined)]
+  check('depuis : le plus récent du rôle et du groupe ; l\'un des deux inconnu, rien', JSON.stringify(got) === JSON.stringify(['ancien,récent', 'récent', 'récent', '', '']), got)
+  // La limite avance pendant qu'on regarde : ce qui a été lu est relu.
+  file([{ name: ME, group: 'atelier', groupAt: DAY }]); put({ roleAt: DAY })
+  await left(() => put({ roleAt: HALF }))
+  check('depuis : la limite avance pendant qu\'on regarde', sent.at(-1)!.turns.map(one => one.text).join() === 'récent', sent.at(-1)!.turns)
+  fs.writeFileSync(path, talked)
+
+  // La relève date le groupe d'un rôle : gardée s'il n'en bouge pas, neuve s'il en change ou si elle manque.
+  const actor = (name: string, group: string | null, more: any = {}) => ({ name, group, manager: null, status: 'active', manages: false, formerNames: [], ...more })
+  const releve: any = { actors: { items: { a: actor('a', 'atelier'), b: actor('b', 'atelier'), c2: actor('c2', 'atelier', { formerNames: ['c'] }), d: actor('d', 'atelier'), e: actor('e', 'atelier') } } }
+  me.store.noteGroups({ a: actor('a', 'atelier', { groupAt: 5 }), b: actor('b', 'jardin', { groupAt: 5 }), c: actor('c', 'atelier', { groupAt: 5 }), d: actor('d', 'atelier') }, releve, 9)
+  const dated = Object.values(releve.actors.items).map((one: any) => one.groupAt).join()
+  check('relève : même groupe, daté comme avant (même renommé) ; déplacé, sans date ou neuf, daté de maintenant', dated === '5,9,5,9,9', dated)
+
+  // La session date son rôle : gardé à la reprise, au même rôle repris, neuf à un autre rôle ou sans date connue.
+  const cards = (names: string[]) => {
+    const path = at.base + '/yah/releve.json', feed = (items: any) => ({ since: 1, fullAt: 1, items })
+    fs.writeFileSync(path, JSON.stringify({ source: 'essai', projects: feed({ essai: { name: 'essai', status: 'active', folder: null } }), actors: feed(Object.fromEntries(names.map(one => [one, actor(one, 'essai', { manages: true, groupAt: 1 })]))),
+      texts: feed(Object.fromEntries(names.map(one => [`card/${one}`, { kind: 'card', owner: one, version: 1, body: `# ${one}\nRôle : essai.` }]))) }))
+    fs.utimesSync(path, 1_700_000_000 + ++moves, 1_700_000_000 + moves)
+  }
+  cards([ME, 'essai ops'])
+  put({ closedAt: Date.now() })
+  const other = await at.session(randomUUID(), { role: ME, roleAt: DAY, name: ME, busy: false }), its = () => readJson(`${at.base}/sessions/${other.S.sid}.json`)
+  const start = Date.now()
+  await other.roles.chooseRole(other.$, ME)
+  const again1 = its().roleAt
+  await other.roles.chooseRole(other.$, 'essai ops')
+  const taken = its().roleAt
+  check('prise : le même rôle garde sa date, un autre en prend une neuve', again1 === DAY && its().role === 'essai ops' && taken >= start, { again1, entry: its() })
+  // Reprise : un autre processus relit la conversation, comme après --resume ou un rechargement du mod.
+  const back = await at.session(randomUUID(), { busy: false })
+  await back.identity.loadIdentity(back.$, other.S.sid, '')
+  check('reprise : la date tenue est gardée', back.S.role === 'essai ops' && back.S.roleAt === taken, { role: back.S.role, roleAt: back.S.roleAt, taken })
+  const { roleAt: _, ...undated } = its()
+  fs.writeFileSync(`${at.base}/sessions/${other.S.sid}.json`, JSON.stringify(undated))
+  await back.identity.loadIdentity(back.$, other.S.sid, '')
+  check('reprise d\'une inscription sans date : de maintenant', back.S.role === 'essai ops' && back.S.roleAt! >= start, back.S.roleAt)
+
+  allow({ talkCopy: G }); file([{ name: ME, group: 'atelier' }]); put({})
   yah.get = 404; await beat(); await beat()
   check('404 : un yah plus ancien n\'est pas redemandé au battement suivant', !calls.length, calls)
 

@@ -3,6 +3,7 @@ import { takeScreen } from './screens'
 import { S } from './state'
 import type { Entry } from './state'
 import { GROUP, readReleve, renamer, yahDir } from './store'
+import type { ActorRow } from './store'
 import { forgetTalks, takeTalk } from './talks'
 import { exec, key, readJson, writeAtomic } from './util'
 import { call, isLeaseHolder, isUnreachable, logOnce, yahMachine } from './yah'
@@ -59,17 +60,29 @@ async function allowedBy($: any, field: LocalField): Promise<Allowed> {
   return LOCAL.allowed[field]
 }
 
+// Le rôle d'une session tel que yah le range, d'après la relève.
+async function actorOf($: any, role: string | undefined): Promise<ActorRow | undefined> {
+  return role ? (await readReleve($))?.actors.items[key((await renamer($))(role))] : undefined
+}
+
+// Depuis quand la session tient ce rôle dans ce groupe, d'après ce que la machine a vu ; undefined : inconnu.
+async function heldSince($: any, entry: Entry): Promise<number | undefined> {
+  const groupAt = (await actorOf($, entry.role))?.groupAt
+  return entry.roleAt && groupAt ? Math.max(entry.roleAt, groupAt) : undefined
+}
+
 // Les sessions dont la copie est permise. Le groupe est celui où yah range le rôle, d'après la relève, jamais celui
 // que la session déclare : un rôle inconnu de yah, archivé ou transverse, une session sans rôle, n'en ont aucun.
 async function permitted($: any, field: LocalField, here: Entry[]): Promise<Entry[]> {
   const allowed = await allowedBy($, field)
   if (allowed === 'all') return here
   if (!allowed.length) return []
-  const actors = (await readReleve($))?.actors.items ?? {}, current = await renamer($)
-  return here.filter(one => {
-    const actor = one.role ? actors[key(current(one.role))] : undefined
-    return actor?.status === 'active' && !!actor.group && allowed.includes(actor.group)
-  })
+  const kept: Entry[] = []
+  for (const one of here) {
+    const actor = await actorOf($, one.role)
+    if (actor?.status === 'active' && actor.group && allowed.includes(actor.group)) kept.push(one)
+  }
+  return kept
 }
 
 // Ce que le contenu du fichier permet ; undefined, refusé pour le fichier lui-même.
@@ -219,11 +232,11 @@ async function round($: any) {
 async function takeAll($: any, copy: Copy, here: Entry[]): Promise<Taken[]> {
   const taken: Taken[] = []
   if (!copy.watched.length) return taken
-  const allowed = await permitted($, copy.field, here)
+  const allowed = await permitted($, copy.field, here.filter(one => copy.watched.includes(one.sid)))
   for (const sid of [...copy.watched]) {
     const entry = allowed.find(one => one.sid === sid)
     if (!entry) continue
-    const body = copy === SCREENS ? await takeScreen($, entry) : await takeTalk($, entry)
+    const body = copy === SCREENS ? await takeScreen($, entry) : await takeTalk($, entry, await heldSince($, entry))
     if (body) taken.push({ sid, body })
   }
   return taken

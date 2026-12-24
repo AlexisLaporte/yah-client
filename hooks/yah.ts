@@ -1,5 +1,5 @@
 import { MACHINE, SHORT, SID, entries, isAlive, isWaiting, readEntry, registryEntries, saneRemote } from './registry'
-import { GROUP, TRANSVERSE, actorRows, adoptedGroups, followRenames, projectRow, relevePath, renamer } from './store'
+import { GROUP, TRANSVERSE, actorRows, adoptedGroups, followRenames, noteGroups, projectRow, relevePath, renamer } from './store'
 import type { ActorRow, Feed, ProjectRow, Releve, Text } from './store'
 import { S } from './state'
 import type { Entry, Join, Place } from './state'
@@ -1344,7 +1344,7 @@ async function pullFeed<T>($: any, part: Part, feed: Feed<T>, take: (raw: any) =
 async function pullReleve($: any, held: Held, now: number) {
   const raw = await readJson($, relevePath())
   const releve = readyReleve(raw)
-  const before = JSON.stringify(releve)
+  const before = JSON.stringify(releve), actorsBefore = releve.actors.items
   let failure: unknown
   const steps: [Part, () => Promise<void>][] = [
     ['texts', async () => { releve.texts = await pullFeed($, 'texts', releve.texts, takeText, held, now) }],
@@ -1361,6 +1361,8 @@ async function pullReleve($: any, held: Held, now: number) {
     }
   }
   followRenames(releve)
+  // L'heure d'après les réponses : un rôle déplacé pendant la relève n'est jamais daté d'avant son déplacement.
+  noteGroups(actorsBefore, releve, await $.clock.now())
   const isWhole = releve.texts.fullAt && releve.actors.fullAt && releve.projects.fullAt
   if (isWhole && JSON.stringify(releve) !== before) await writeAtomic($, relevePath(), JSON.stringify(releve))
   if (isWhole) await syncWorkFolders($, releve)

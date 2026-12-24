@@ -20,6 +20,8 @@ export const PLUGIN = 'yah'
 
 export type Entry = {
   sid: string; name?: string; role?: string; group?: string; cwd: string
+  // Depuis quand cette conversation tient ce rôle ; absent d'une inscription qui ne le dit pas : inconnu.
+  roleAt?: number
   profile: string; transcript: string; term?: Place; at: number; busy: boolean; closedAt?: number
   waiting?: 'question' | 'reply'; waitingSince?: number
   // Le dernier passage de busy (début ou fin du dernier tour), gardé d'un rechargement du mod à l'autre.
@@ -122,6 +124,8 @@ export const S: {
   // Le nom de cette machine : celui de yah quand le client tourne, sinon son hostname.
   machine: string
   name?: string; role?: string; group?: string; dirGroup?: string; fiche: Fiche | null
+  // roleAt : depuis quand la conversation tient ce rôle, gardé d'une reprise à l'autre ; toujours posé avec role.
+  roleAt?: number
   // heldBy : un autre processus vivant tient déjà l'inscription de cet identifiant (une session d'arrière-plan
   // préparée par Claude Code sur la conversation, avant d'en changer) : celui-ci ne l'écrase pas.
   heldBy?: number

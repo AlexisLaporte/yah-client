@@ -96,7 +96,9 @@ async function setRole($: any, role: string) {
   // Noté avant l'inscription sous le nouveau rôle : aucun réveil ne voit l'une sans l'autre.
   if (S.role && key(S.role) !== key(role)) await noteDeparture($, S.role)
   const before = S.fiche?.name
+  const roleAt = S.role && key(S.role) === key(role) ? S.roleAt : await $.clock.now()
   S.role = role
+  S.roleAt = roleAt
   S.fiche = await readFiche($, role)
   nameAfterRoleChange(before)
   await moveTasksToRole($)

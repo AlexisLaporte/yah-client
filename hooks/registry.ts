@@ -100,7 +100,7 @@ function isClosing(sid: string, now: number) {
 function entryNow(now: number, mod: string, last: LastTurn): Omit<Entry, 'at'> {
   if (busyMark?.busy !== S.busy) busyMark = { busy: S.busy, at: now }
   return {
-    sid: S.sid, name: S.name, role: S.role, group: S.group, cwd: S.cwd,
+    sid: S.sid, name: S.name, role: S.role, roleAt: S.roleAt, group: S.group, cwd: S.cwd,
     profile: last.profile, transcript: S.transcript, term: S.term, busy: S.busy,
     ...waitingOf(),
     isBackground: S.isBackground || undefined,

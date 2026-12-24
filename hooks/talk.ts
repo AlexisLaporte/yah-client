@@ -11,7 +11,9 @@ export type Turn = { who: 'person' | 'session' | 'step'; text: string; at: numbe
 // files : les fichiers modifiés, pour n'en compter chacun qu'une fois ; message : l'identifiant du message écrit.
 type Tools = { total: number; files: Set<string>; counts: Partial<Record<Kind, number>> }
 type Kept = Turn & { tools?: Tools; message?: string }
-export type Talk = { turns: Kept[] }
+// since : rien d'antérieur n'est montré ; 0, tout. askedAt : quand a été écrit ce à quoi la session répond ;
+// cut : le message de la session commencé avant since, écarté en entier.
+export type Talk = { turns: Kept[]; since: number; askedAt: number; cut?: string }
 
 const TURNS_MAX = 40
 const TEXT_MAX = 8000
@@ -30,23 +32,36 @@ const TOOL_KINDS: Record<string, Kind> = {
 
 const FROM_YAH = 'Message reçu dans yah'
 
-export function newTalk(): Talk {
-  return { turns: [] }
+export function newTalk(since: number): Talk {
+  return { turns: [], since, askedAt: 0 }
 }
 
 export function addLine(talk: Talk, line: string) {
   if (!/"type":"(?:user|assistant|queued_command)"/.test(line)) return
-  // Les résultats d'outils, de loin les lignes les plus longues, ne disent rien à montrer.
-  if (line.includes('"type":"tool_result"')) return
   let row: any
   try { row = JSON.parse(line) } catch { return }
   if (!row || typeof row !== 'object' || row.isSidechain) return
-  const at = Number.isFinite(Date.parse(row.timestamp)) ? Date.parse(row.timestamp) : null
-  if (row.type === 'assistant') return addAssistant(talk, row, at)
+  const at = saidAt(row)
+  if (row.type === 'assistant') {
+    // Une réponse vaut l'heure de ce à quoi elle répond : commencée avant since et finie après, elle ne part pas.
+    if (talk.askedAt < talk.since || (at ?? 0) < talk.since) talk.cut = row.message?.id
+    else if (!talk.cut || row.message?.id !== talk.cut) addAssistant(talk, row, at)
+    return
+  }
+  if (row.type === 'user' || row.attachment?.type === 'queued_command') talk.askedAt = at ?? 0
+  if ((at ?? 0) < talk.since) return
   if (row.type === 'user') return addUser(talk, row, at)
   // Tapé, ou arrivé, pendant un tour.
   const queued = row.type === 'attachment' ? row.attachment : undefined
   if (queued?.type === 'queued_command') addSaid(talk, queued.origin?.kind, textOf(queued.prompt), at)
+}
+
+// Quand une ligne a été dite. Un message tapé pendant un tour, puis traité au suivant, porte l'heure de son
+// traitement : sentAtMs dit celle de la frappe ; sans elle, l'heure est inconnue.
+function saidAt(row: any): number | null {
+  const written = Date.parse(row.timestamp), sent = row.sentAtMs
+  if (!Number.isFinite(written) || (row.promptSource === 'queued' && typeof sent !== 'number')) return null
+  return typeof sent === 'number' ? Math.min(written, sent) : written
 }
 
 function addAssistant(talk: Talk, row: any, at: number | null) {

@@ -32,12 +32,14 @@ function derivedFrom(head: string): string | undefined {
 
 // L'identité d'une conversation telle qu'on la lit (registre, transcript, lancement),
 // posée ensuite sur S d'un coup par applyIdentity.
-type Identity = { name?: string; role?: string; forkLeft?: string; pendingName?: string }
+// roleAt : depuis quand elle tient ce rôle, d'après sa propre inscription ; un rôle hérité l'est de maintenant.
+type Identity = { name?: string; role?: string; roleAt?: number; forkLeft?: string; pendingName?: string }
 
 // Sans await : une inscription écrite entre deux champs (un outil, un tour) mêlerait deux identités.
 function applyIdentity(id: Identity) {
   S.name = id.name
   S.role = id.role
+  S.roleAt = id.roleAt
   S.forkLeft = id.forkLeft
   if (id.pendingName === undefined) return
   S.pendingName = id.pendingName
@@ -62,12 +64,13 @@ async function inheritFromFork($: any, id: Identity, transcript: string, left?: 
   }
   if (!origin.role) return
   id.role = origin.role
+  id.roleAt = await $.clock.now()
 }
 
 export async function retryForkRole($: any) {
   if (S.forkLeft === undefined) return
   if (S.role) { S.forkLeft = undefined; return }
-  const id: Identity = { name: S.name, role: S.role }
+  const id: Identity = { name: S.name, role: S.role, roleAt: S.roleAt }
   await inheritFromFork($, id, S.transcript, S.forkLeft || undefined)
   applyIdentity(id)
   if (!S.role) return
@@ -82,13 +85,14 @@ async function readIdentity($: any, sid: string, transcript: string, isAdopted: 
   const mine = await readEntry($, sid)
   // Les arguments de lancement (-n, -r) valent pour la session lancée, pas pour celle reprise ensuite par /resume.
   const args = isAdopted ? [] : await launchArgs($)
-  const id: Identity = { name: (await lastTitle($, transcript, 16 * CHUNK)) ?? argAfter(args, ['-n', '--name']) ?? mine?.name, role: mine?.role }
+  const id: Identity = { name: (await lastTitle($, transcript, 16 * CHUNK)) ?? argAfter(args, ['-n', '--name']) ?? mine?.name, role: mine?.role, roleAt: mine?.role ? mine.roleAt ?? (await $.clock.now()) : undefined }
   if (id.role) return id
   // --resume prend un identifiant ou le chemin du transcript (claude --fork-session, service d'arrière-plan).
   const resumed = argAfter(args, ['-r', '--resume'])?.replace(/^.*\//, '').replace(/\.jsonl$/, '')
   if (resumed && resumed !== sid) {
     const parent = await readEntry($, resumed)
     id.role = parent?.role
+    if (id.role) id.roleAt = await $.clock.now()
     if (parent && (!id.name || id.name.endsWith('(Branch)'))) id.name = parent.name
   }
   if (!id.role) await inheritFromFork($, id, transcript, left)
