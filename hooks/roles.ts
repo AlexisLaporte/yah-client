@@ -33,7 +33,30 @@ export function ficheText() {
   const fiche = S.fiche!
   return `# Fiche de ton rôle « ${fiche.name} »\n` +
     `(${fiche.origin} ; elle vit dans yah, pas dans un fichier : tu la changes par l'outil ${ROLE_TOOL}, edit ou write « ${fiche.name} » ; ` +
-    `« ${fiche.name} » est l'identifiant par lequel les autres sessions t'écrivent ; garde ce rôle, même après un résumé de contexte)${formerText(fiche)}\n\n${fiche.text}${extraText(fiche.group, fiche.extra)}${G.team}`
+    `« ${fiche.name} » est l'identifiant par lequel les autres sessions t'écrivent ; garde ce rôle, même après un résumé de contexte)${formerText(fiche)}${S.leftGroup ? `\n${reuseNothing(S.leftGroup)}` : ''}\n\n${fiche.text}${extraText(fiche.group, fiche.extra)}${G.team}`
+}
+
+// D'un groupe à l'autre, la conversation garde ce qu'elle a lu dans l'ancien. La personne le sait : avant de
+// répondre à la session qui demande, en message passager quand elle vient de choisir elle-même. La session aussi,
+// dans sa fiche, et dans la réponse de l'outil role.
+const WARNING_MS = 12_000
+
+// Le groupe que la session quitterait pour ce rôle ; '' si elle n'en change pas, ou n'a pas de rôle. Un rôle
+// transverse, sans groupe, se dit par son nom.
+function leavingFor(role: Role): string {
+  return S.fiche && S.fiche.group !== role.group ? S.fiche.group || S.fiche.name : ''
+}
+
+// Une phrase par message passager : au-delà de trois lignes, le moteur coupe.
+function keptInMemory(left: string, role: string): string[] {
+  return [
+    `Cette session garde en mémoire ce qu'elle a lu pour « ${left} ».`,
+    `Si ce sont des données de clients, ouvre plutôt une session neuve pour « ${role} ».`,
+  ]
+}
+
+function reuseNothing(left: string) {
+  return `Tu changes de groupe : ne reprends rien ici de ce que tu as lu pour « ${left} ».`
 }
 
 // Les anciens noms du rôle : la session en a signé des messages, et ils se lisent encore dans sa conversation.
@@ -97,9 +120,12 @@ async function setRole($: any, role: string) {
   if (S.role && key(S.role) !== key(role)) await noteDeparture($, S.role)
   const before = S.fiche?.name
   const roleAt = S.role && key(S.role) === key(role) ? S.roleAt : await $.clock.now()
+  const next = await readFiche($, role)
+  const left = next ? leavingFor(next) : ''
   S.role = role
   S.roleAt = roleAt
-  S.fiche = await readFiche($, role)
+  if (left) S.leftGroup = left
+  S.fiche = next
   nameAfterRoleChange(before)
   await moveTasksToRole($)
   await writeEntry($)
@@ -161,7 +187,8 @@ async function createRole($: any, name: string) {
 }
 
 // Un rôle choisi ou tapé : rôle existant, ou proposition de créer sa fiche.
-export async function chooseRole($: any, asked: string): Promise<string> {
+// isWarned : la personne a lu l'avertissement du changement de groupe avant d'accepter.
+export async function chooseRole($: any, asked: string, isWarned = false): Promise<string> {
   const name = asked.trim()
   if (!name) return ''
   const found = await findRole($, name)
@@ -192,7 +219,9 @@ export async function chooseRole($: any, asked: string): Promise<string> {
         isTaken = true
       }
     }
+    const left = leavingFor(found!)
     await setRole($, role)
+    if (left && !isWarned) for (const line of keptInMemory(left, role)) $.ui.toast(line, { timeoutMs: WARNING_MS })
     if (isTaken) return `Rôle « ${role} » repris : l'autre session est arrêtée (claude --resume ${twin!.sid} la rouvre), et celle-ci reçoit sa fiche (${S.fiche!.origin}).`
     const warn = twin ? `\n⚠ ${twinLabel(twin)} tient aussi ce rôle : les messages adressés à « ${role} » risquent d'arriver à l'une ou l'autre.` : ''
     return `Rôle « ${role} » pris : la session reçoit sa fiche (${S.fiche!.origin}).${warn}`
@@ -236,16 +265,13 @@ export async function takeRole($: any, asked: string): Promise<string> {
     throw new Error(`Pas de fiche « ${name} ». Rédige-la avec la personne, ${await howToWrite($, all, name, group)}\n\n${howToSave(name, group, 'son accord')} Puis rappelle cet outil avec name « ${name} ».`)
   }
   if (S.fiche && S.fiche.path === role.path) return `Rôle « ${role.name} » déjà en place.`
-  // D'un groupe à l'autre, la conversation garde ce qu'elle a lu dans l'ancien : la personne le sait avant de
-  // répondre, la session une fois le rôle pris. Un rôle transverse, sans groupe, se dit par son nom.
-  const left = S.fiche && S.fiche.group !== role.group ? S.fiche.group || S.fiche.name : ''
+  const left = leavingFor(role)
   if (S.fiche) {
-    const memory = left ? ` Cette session garde en mémoire ce qu'elle a lu pour « ${left} ». Si ce sont des données de clients, ouvre plutôt une session neuve pour « ${role.name} ».` : ''
-    const answer = await $.ui.ask(`La session demande à quitter le rôle « ${S.fiche.name} » pour « ${role.name} ».${memory}`, { options: ['Changer de rôle', 'Garder le rôle'], header: 'Rôle' }).catch(() => 'Garder le rôle')
+    const answer = await $.ui.ask(`La session demande à quitter le rôle « ${S.fiche.name} » pour « ${role.name} ».${left ? ` ${keptInMemory(left, role.name).join(' ')}` : ''}`, { options: ['Changer de rôle', 'Garder le rôle'], header: 'Rôle' }).catch(() => 'Garder le rôle')
     if (answer !== 'Changer de rôle') throw new Error(`La personne garde le rôle « ${S.fiche.name} ».`)
   }
-  const said = await chooseRole($, role.name)
-  return left && S.role === role.name ? `${said}\nTu changes de groupe : ne reprends rien ici de ce que tu as lu pour « ${left} ».` : said
+  const said = await chooseRole($, role.name, true)
+  return left && S.role === role.name ? `${said}\n${reuseNothing(left)}` : said
 }
 
 // Adopter un groupe, ou le quitter, sur cette machine ; la personne tranche.

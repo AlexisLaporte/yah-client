@@ -22,6 +22,8 @@ export type Entry = {
   sid: string; name?: string; role?: string; group?: string; cwd: string
   // Depuis quand cette conversation tient ce rôle ; absent d'une inscription qui ne le dit pas : inconnu.
   roleAt?: number
+  // Le dernier groupe quitté par cette conversation, dont elle garde ce qu'elle a lu (roles.ts).
+  leftGroup?: string
   profile: string; transcript: string; term?: Place; at: number; busy: boolean; closedAt?: number
   waiting?: 'question' | 'reply'; waitingSince?: number
   // Le dernier passage de busy (début ou fin du dernier tour), gardé d'un rechargement du mod à l'autre.
@@ -125,7 +127,8 @@ export const S: {
   machine: string
   name?: string; role?: string; group?: string; dirGroup?: string; fiche: Fiche | null
   // roleAt : depuis quand la conversation tient ce rôle, gardé d'une reprise à l'autre ; toujours posé avec role.
-  roleAt?: number
+  // leftGroup : le dernier groupe qu'elle a quitté, gardé de même.
+  roleAt?: number; leftGroup?: string
   // heldBy : un autre processus vivant tient déjà l'inscription de cet identifiant (une session d'arrière-plan
   // préparée par Claude Code sur la conversation, avant d'en changer) : celui-ci ne l'écrase pas.
   heldBy?: number

@@ -26,6 +26,25 @@ async function change(from: string | undefined, to: string, answer = 'Changer de
   return { asked, said, role: one.S.role }
 }
 
+// La personne change elle-même le rôle, par /role <nom> ou son panneau : chooseRole, dans les deux cas.
+async function choose(from: string | undefined, ...to: string[]) {
+  const one = await at.session(randomUUID(), { busy: false })
+  if (from) await one.roles.takeRole(one.$, from)
+  const toasts: string[] = [], turns = at.asked.length, contexts = at.seen.contexts
+  one.$.ui.toast = (text: string) => { toasts.push(text) }
+  one.$.ui.ask = async () => { throw new Error('une question de plus') }
+  for (const role of to) await one.roles.chooseRole(one.$, role)
+  const card = one.roles.ficheText()
+  // Reprise : un autre processus relit la conversation.
+  const back = await at.session(randomUUID(), { busy: false })
+  await back.identity.loadIdentity(back.$, one.S.sid, '')
+  back.S.fiche = await back.cards.readFiche(back.$, back.S.role)
+  const cardBack = back.S.fiche ? back.roles.ficheText() : ''
+  await at.close(one)
+  return { toasts, card, cardBack, turns: at.asked.length - turns, isContextAsked: at.seen.contexts > contexts, role: one.S.role }
+}
+const reuse = (left: string) => `\nTu changes de groupe : ne reprends rien ici de ce que tu as lu pour « ${left} ».\n\n#`
+
 await run(async () => {
   const other = await change('essai dev', 'jardin dev')
   check('autre groupe : la personne est avertie avant de répondre', other.asked.join() === 'La session demande à quitter le rôle « essai dev » pour « jardin dev ». Cette session garde en mémoire ce qu\'elle a lu pour « atelier ». Si ce sont des données de clients, ouvre plutôt une session neuve pour « jardin dev ».', other)
@@ -40,5 +59,15 @@ await run(async () => {
   check('depuis un rôle transverse : nommé par son rôle', from.asked[0]!.includes('ce qu\'elle a lu pour « veilleur ».') && from.said.endsWith('lu pour « veilleur ».'), from)
   const to = await change('jardin dev', 'veilleur')
   check('vers un rôle transverse : averti', to.asked[0]!.includes('ce qu\'elle a lu pour « jardin ».') && to.role === 'veilleur', to)
+  const asks = await choose('essai dev', 'jardin dev')
+  check('/role, autre groupe : la personne est avertie en passant, sans question', asks.role === 'jardin dev' && asks.toasts.join('|') === 'Cette session garde en mémoire ce qu\'elle a lu pour « atelier ».|Si ce sont des données de clients, ouvre plutôt une session neuve pour « jardin dev ».', asks)
+  check('/role, autre groupe : la session le lit dans sa fiche, sans tour lancé', asks.card.includes(reuse('atelier')) && asks.isContextAsked && asks.turns === 0, asks)
+  check('/role, autre groupe : la ligne reste après une reprise', asks.cardBack.includes(reuse('atelier')), asks.cardBack.slice(0, 700))
+  const near = await choose('essai dev', 'essai ops')
+  check('/role, même groupe : rien de plus', near.role === 'essai ops' && !near.toasts.length && !near.card.includes('Tu changes'), near)
+  const new1 = await choose(undefined, 'jardin dev')
+  check('/role, premier rôle : rien de plus', new1.role === 'jardin dev' && !new1.toasts.length && !new1.card.includes('Tu changes'), new1)
+  const twice = await choose('essai dev', 'jardin dev', 'essai ops', 'essai dev')
+  check('/role, plusieurs fois : le dernier groupe quitté, un avertissement par changement de groupe', twice.toasts.length === 4 && twice.card.includes(reuse('jardin')) && !twice.card.includes('atelier ».\n\n#'), twice)
   if (at.errors()) console.log(at.errors())
 })
