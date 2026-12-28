@@ -14,7 +14,7 @@ function roleOf(actor: ActorRow, groups: Awaited<ReturnType<typeof loadGroups>>)
   const name = actor.name.normalize('NFC')
   const own = groups.find(one => one.name === group)
   const isInTree = !!own?.members.some(member => key(member) === key(name))
-  return { name, group, path: addressOf(actor.group ?? TRANSVERSE, 'role', name), formerNames: actor.formerNames ?? [], isManager: isManagerOf(own, name), ...(group && !isInTree ? { isOutOfTree: true } : {}) }
+  return { name, group, path: addressOf(actor.group ?? TRANSVERSE, 'role', name), formerNames: actor.formerNames ?? [], isManager: isManagerOf(own, name), ...(group && !isInTree ? { isOutOfTree: true } : {}), ...(actor.team ? { team: actor.team } : {}), ...(actor.helps ? { helps: actor.helps } : {}) }
 }
 
 // Les rôles qui ont une fiche, actifs ou archivés (isArchived), par nom ; relus quand le cache change.

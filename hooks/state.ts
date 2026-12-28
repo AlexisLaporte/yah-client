@@ -1,3 +1,4 @@
+import type { Helps } from './store'
 import type { Step } from './threads'
 import type { Urgency } from './urgency'
 
@@ -55,7 +56,8 @@ export type Entry = {
 // group : le groupe où yah tient la fiche ; '' pour un rôle transverse (groupe « _ » de yah).
 // path : son adresse (yah://<groupe>/roles/<rôle>), pas un fichier. isManager : le rôle est marqué
 // « (manager) » dans l'arbre de son groupe ; isOutOfTree : absent de cet arbre, et ne se prend donc pas.
-export type Role = { name: string; group: string; path: string; formerNames: string[]; isManager?: boolean; isOutOfTree?: boolean }
+// team : le nom de son équipe ; helps : celle où il intervient en plus de la sienne (helps.ts).
+export type Role = { name: string; group: string; path: string; formerNames: string[]; isManager?: boolean; isOutOfTree?: boolean; team?: string; helps?: Helps }
 // version : celle de yah ; extra : ce que la description du groupe ajoute à la fiche ; origin : sa provenance.
 export type Fiche = Role & { text: string; version: number; extra: string; origin: string }
 // La description d'un groupe lue (son format : groups.ts). managers : les clés (key) des rôles marqués « (manager) » dans l'arbre.

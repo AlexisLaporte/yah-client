@@ -106,6 +106,21 @@ def test_suivi(app_database, machines, tmp_path):
     run_with_yah("suivi.mts", app_database, machines, tmp_path)
 
 
+@pytest.mark.skipif(importlib.util.find_spec("yah.teams") is None, reason="ce yah ne connaît pas les équipes")
+def test_equipes(app_database, machines, tmp_path):
+    here, _ = machines.values()
+    briefs = {"serre": "# serre\n\nLe brief de la serre.\n",
+              "jardin": "# jardin\n\nLe brief du jardin.\n\n## serre semis\nSemer au jardin après mai.\n\n## jardin outils\nPour les outils seulement.\n"}
+    seats = {"serre": ("serre cto", "serre semis", "serre eau"), "jardin": ("jardin cto", "jardin outils")}
+    for group, roles in seats.items():
+        seat(here, group, *roles, boss=roles[0])
+        assert text(here, f"/projects/{group}/brief", briefs[group]).status_code == 200
+        for role in roles:
+            assert text(here, f"/actors/{role.replace(' ', '%20')}/card", f"# {role}\nRôle : tu tiens {role}.\n").status_code == 200
+    seat(here, "serre", "serre tuyaux", boss="serre eau")
+    run_with_yah("equipes.mts", app_database, machines, tmp_path)
+
+
 def run_with_yah(name, app_database, machines, tmp_path):
     here, other = machines.values()
     with socket.socket() as probe:

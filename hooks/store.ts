@@ -22,8 +22,10 @@ export type Text = { kind: TextKind; owner: string; version: number; body: strin
 // Un rôle de yah, actif ou archivé ; group null : transverse. manages : un rôle qui a des rôles actifs
 // sous lui, ou qui n'a pas de manager (yah le calcule). formerNames : ses anciens noms, qu'aucun autre rôle ne reprend ;
 // absent d'un cache écrit par un mod qui ne les lisait pas. groupAt : quand cette machine l'a vu dans ce groupe pour la
-// première fois sans l'avoir vu ailleurs depuis (noteGroups).
-export type ActorRow = { name: string; group: string | null; manager: string | null; status: 'active' | 'archived'; manages: boolean; formerNames?: string[]; groupAt?: number }
+// première fois sans l'avoir vu ailleurs depuis (noteGroups). team : son équipe, dont le manager est le chef ; helps : celle
+// où il intervient en plus de la sienne (helps.ts) ; null ou absent : aucune, ou un yah qui ne connaît pas les équipes.
+export type Helps = { team: string; lead: string; group: string | null }
+export type ActorRow = { name: string; group: string | null; manager: string | null; status: 'active' | 'archived'; manages: boolean; formerNames?: string[]; groupAt?: number; team?: string | null; helps?: Helps | null }
 export type ProjectRow = { name: string; status: 'active' | 'archived'; folder: string | null }
 // Une relève : le repère de yah (since), la dernière relève complète (fullAt), et ce qu'elle tient, par clé.
 export type Feed<T> = { since: number; fullAt: number; items: Record<string, T> }
@@ -111,7 +113,9 @@ export function followRenames(releve: Releve) {
     }
   }
   const current = (name: string) => renamed.get(key(name)) ?? name
-  for (const [id, one] of Object.entries(actors.items)) if (one.manager !== null) actors.items[id] = { ...one, manager: current(one.manager) }
+  for (const [id, one] of Object.entries(actors.items)) {
+    actors.items[id] = { ...one, manager: one.manager && current(one.manager), ...(one.helps ? { helps: { ...one.helps, lead: current(one.helps.lead) } } : {}) }
+  }
   for (const [id, one] of Object.entries(texts.items)) if (one.role) texts.items[id] = { ...one, role: current(one.role) }
 }
 

@@ -25,7 +25,7 @@ Périmètre :
 - … (3 à 5 puces : dépôts, dossiers, sujets)
 Hors périmètre :
 - … : « <rôle qui le porte> »
-Remontée : tu écris à la personne directement quand … (ton superviseur n'est pas écrit ici : c'est le manager de ton rôle dans yah)
+Remontée : tu écris à la personne directement quand … (ton superviseur n'est pas écrit ici : c'est le chef de ton équipe dans yah)
 Accord direct de la personne : … (gestes propres à ce rôle : prod, fusion, envoi externe, suppression…)`
 const TEMPLATE_RULES = '1 500 caractères au plus, écrite à la session (« Tu… ») ; un point incertain s\'écrit « À CONFIRMER : <question> », jamais en supposition'
 
@@ -170,9 +170,9 @@ async function howToWrite($: any, all: Role[], name: string, group: string) {
     `N'ajoute pas de rubrique au gabarit${modelSaid}${examplesText(examplesFor(all, name, group === TRANSVERSE ? undefined : group))}.`
 }
 
-// L'appel qui crée le rôle dans yah, avec sa fiche et son manager.
+// L'appel qui crée le rôle dans yah, avec sa fiche et son équipe.
 function howToSave(name: string, group: string, approval: string) {
-  return `Après ${approval} seulement, crée-la dans yah : outil ${ROLE_TOOL}, write « ${name} », group « ${group} », manager : son superviseur (son rôle ; absent, le rôle n'a pas de manager), text : la fiche.`
+  return `Après ${approval} seulement, crée-la dans yah : outil ${ROLE_TOOL}, write « ${name} », group « ${group} », team : son équipe, par son nom (equipe « * » les donne avec leur chef ; absente, celle de tête du groupe), helps : celle où il intervient en plus, s'il y en a une, text : la fiche.`
 }
 
 // Fait rédiger la fiche par la session, avec la personne ; le rôle est pris dès qu'elle est dans yah.
@@ -197,8 +197,8 @@ export async function chooseRole($: any, asked: string, isWarned = false): Promi
   const reserved = await roleReservedElsewhere($, role ?? name, found?.group)
   if (reserved) return `Le rôle « ${role ?? name} » est d'un groupe réservé à la machine ${reserved} : il ne se prend que là-bas ; rien n'est changé.`
   // L'organigramme du groupe décide seul des rôles qui existent : yah le tire
-  // du manager de chaque rôle ; un rôle qui n'y est pas encore attend le prochain relevé.
-  if (found?.isOutOfTree) return `Le rôle « ${found.name} » n'est pas encore dans l'organigramme du groupe « ${found.group} » que cette machine a relevé : réessaie dans une minute ; s'il n'y vient pas, donne-lui son manager (outil ${ROLE_TOOL}, move « ${found.name} », manager) ; rien n'est changé.`
+  // du chef de chaque équipe ; un rôle qui n'y est pas encore attend le prochain relevé.
+  if (found?.isOutOfTree) return `Le rôle « ${found.name} » n'est pas encore dans l'organigramme du groupe « ${found.group} » que cette machine a relevé : réessaie dans une minute ; s'il n'y vient pas, donne-lui son équipe (outil ${ROLE_TOOL}, move « ${found.name} », team) ; rien n'est changé.`
   if (role) {
     // Déjà ouvert ailleurs : la personne tranche avant, les messages iraient à l'une ou l'autre.
     const twin = await twinOf($, role, true)

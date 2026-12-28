@@ -1,0 +1,91 @@
+// Banc des équipes, contre un vrai yah : un rôle qui intervient dans une seconde équipe reçoit le brief de l'autre groupe
+// et voit ses deux chefs, le second chef le voit parmi les siens, et ses consignes ne changent qu'une fois.
+// Lancé par test_bench.py, qui a créé les rôles et les briefs : « serre » (chef : serre cto), « jardin » (chef : jardin cto).
+import fs from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { check, clock, poste, readJson, run } from './poste.mts'
+import type { Session } from './poste.mts'
+
+clock.isReal = true
+const env = process.env, HERE = env.MACHINE_HERE!
+const send = async (method: string, path: string, body: any, headers: Record<string, string> = {}) => {
+  const answer = await fetch(env.YAH_URL + path, { method, headers: { ...headers, 'Content-Type': 'application/json', Authorization: `Bearer ${env.TOKEN_HERE}` }, body: body === undefined ? undefined : JSON.stringify(body) })
+  const text = await answer.text()
+  return { status: answer.status, body: text ? JSON.parse(text) : undefined }
+}
+const here = poste(env.BENCH_HOME! + '/ici', HERE, send)
+const adopt = (...groups: string[]) => fs.writeFileSync(here.base + '/yah/adopted.json', JSON.stringify({ groups }))
+
+const chief = { 'Yah-Session': randomUUID(), 'Yah-Role': 'chief%20alpha' }
+async function put(role: string, more: any) {
+  const path = `/actors/${encodeURIComponent(role)}`, row = (await send('GET', path, undefined)).body
+  const answer = await send('PUT', path, { group: row.group, manager: row.manager, status: row.status, ...more }, { ...chief, 'If-Match': `"${row.version}"` })
+  if (answer.status !== 200) throw new Error(`« ${role} » : ${answer.status} ${JSON.stringify(answer.body)}`)
+}
+const start = async (role: string) => {
+  const sid = randomUUID(), transcript = `${here.B}/transcripts/${sid}.jsonl`
+  fs.writeFileSync(transcript, '{}\n')
+  return here.session(sid, { role, name: role, transcript })
+}
+// Ce que reçoit une session : ses consignes, dans l'ordre où le mod les relit avant un tour.
+const told = async (one: Session) => {
+  await one.roles.refreshFiche(one.$); await one.directory.refreshDirectory(one.$)
+  return { card: one.roles.ficheText(), book: one.G.directory?.text ?? '' }
+}
+const part = (text: string, title: string) => text.split('\n## ').find(one => one.startsWith(title)) ?? ''
+
+await run(async () => {
+  adopt('serre', 'jardin')
+  const semis = await start('serre semis'), own = await start('serre cto'), other = await start('jardin cto'), plain = await start('serre eau')
+  await here.pull(semis)
+  const before = await told(semis), quiet = await told(plain), otherBefore = await told(other)
+  check('sans seconde équipe : un superviseur, et rien d\'autre', part(before.book, 'Ton superviseur').includes('- serre cto (') && !/interviens|deux chefs|chef de/.test(before.book + before.card), before.book)
+
+  // ---------- Il intervient dans l'équipe d'un autre groupe ----------
+  await put('serre semis', { helps: 'jardin' })
+  await here.pull(semis)
+  const first = await told(semis), asked = here.seen.contexts
+  await here.pull(semis)
+  const again = await told(semis)
+  check('ses consignes ne changent qu\'une fois', first.book !== before.book && again.book === first.book && again.card === first.card && here.seen.contexts === asked)
+  const chiefs = part(first.book, 'Tes deux chefs')
+  check('ses deux chefs, chacun avec ce qu\'il décide', chiefs.includes('- serre cto (serre, manager) — tu tiens serre cto. · chef de ton équipe « serre » : il tient ta fiche et ta façon de travailler')
+    && chiefs.includes('- jardin cto (jardin, manager) — tu tiens jardin cto. · chef de l\'équipe « jardin », où tu interviens : il dit quoi y faire et dans quel ordre') && !first.book.includes('Ton superviseur'), first.book)
+  check('le brief de l\'autre groupe après le sien, avec qui décide et ce qu\'il ajoute pour lui', first.book.indexOf('Le brief de la serre.') < first.book.indexOf('Le brief du jardin.') && first.book.indexOf('Le brief du jardin.') > 0
+    && first.book.includes('« jardin cto » dit quoi y faire et dans quel ordre ; ta fiche et ta façon de travailler restent à « serre cto »') && first.book.includes('Semer au jardin après mai.') && !first.book.includes('Pour les outils seulement.'), first.book)
+  check('sous sa fiche : qui informer', first.card.includes('Fini ou bloqué, tu en informes « serre cto »') && first.card.includes('sur le travail de l\'équipe « jardin », où tu interviens, c\'est « jardin cto » que tu en informes'), first.card)
+  const hers = await told(other), his = await told(own)
+  check('le second chef le voit parmi les siens, avec son équipe', part(hers.book, 'Tes exécutants').includes('- serre semis (serre) — tu tiens serre semis. · intervient chez toi, son équipe est « serre »') && !otherBefore.book.includes('serre semis'), hers.book)
+  check('le chef de son équipe : sans mention', part(his.book, 'Tes exécutants').includes('- serre semis (serre) — tu tiens serre semis.\n') || part(his.book, 'Tes exécutants').trimEnd().endsWith('tu tiens serre semis.'), his.book)
+  check('un autre rôle : rien ne change', JSON.stringify(await told(plain)) === JSON.stringify(quiet))
+
+  // ---------- Un groupe que la machine ne suit pas ----------
+  adopt('serre')
+  const alone = await told(semis)
+  check('groupe non suivi : c\'est dit, sans son brief', alone.book.includes('Cette machine ne suit pas ce groupe : son brief n\'est pas donné ici.') && !alone.book.includes('Le brief du jardin.') && part(alone.book, 'Tes deux chefs').includes('- jardin cto (jardin) · chef de l\'équipe « jardin »'), alone.book)
+  adopt('jardin')
+  check('le second chef voit son nom, pas sa fiche', (await told(other)).book.includes('- serre semis (serre) · intervient chez toi, son équipe est « serre »'), (await told(other)).book)
+  adopt('serre', 'jardin')
+
+  // ---------- Son second chef change de nom ----------
+  await put('jardin cto', { name: 'jardin chef' })
+  await here.pull(semis)
+  const renamed = await told(semis)
+  check('second chef renommé : son nouveau nom partout', !/jardin cto/.test(renamed.card + renamed.book.replace(/tu tiens [^.]*\./g, '')) && renamed.book.includes('- jardin chef ('), renamed.book)
+
+  // ---------- Dans son propre groupe ----------
+  await put('serre semis', { helps: 'serre eau' })
+  await here.pull(semis)
+  const same = await told(semis)
+  check('même groupe : ses deux chefs, sans second brief', part(same.book, 'Tes deux chefs').includes('- serre eau (') && !same.book.includes('où tu interviens\n(') && !same.book.includes('Le brief du jardin.') && same.book.split('- serre eau (').length === 2, same.book)
+
+  // ---------- Il n'y intervient plus ; puis un yah qui ne connaît pas les équipes ----------
+  await put('serre semis', { helps: null })
+  await here.pull(semis)
+  check('retiré : ses consignes d\'avant', JSON.stringify(await told(semis)) === JSON.stringify(before), (await told(semis)).book)
+  const path = here.base + '/yah/releve.json', cache = readJson(path)
+  for (const one of Object.values(cache.actors.items) as any[]) { delete one.team; delete one.helps }
+  fs.writeFileSync(path, JSON.stringify(cache)); fs.utimesSync(path, 1, 1)
+  check('sans ces champs : les mêmes consignes', JSON.stringify(await told(semis)) === JSON.stringify(before))
+  check('aucune erreur au journal', !here.errors().trim(), here.errors())
+})

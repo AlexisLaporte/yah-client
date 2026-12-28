@@ -246,7 +246,7 @@ try {
   check('l\'auteur voit la clôture en Nouvelles', ctoViews?.news?.some((x: any) => x.id === rId), ctoViews?.news?.map((x: any) => x.id))
 
   // ---------- Une tâche à soi, abandonnée, puis l'archive ----------
-  const cId = num(await outils.taskTool($, { action: 'create', subject: 'Écrire le banc réel', queue: 'later' }))
+  const cId = num(await outils.taskTool($, { action: 'create', subject: 'Écrire le banc réel', queue: 'later', waiting_for: 'la réponse de ops sur le banc' }))
   await pull()
   list = await outils.taskTool($, { action: 'list' })
   check('task create : une tâche à soi, en Plus tard', new RegExp(`Plus tard :\\n1\\. n° ${cId} `).test(list), list)
