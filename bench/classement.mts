@@ -144,6 +144,8 @@ check('ancien serveur : demande sans file dans Nouvelles', out.line.includes('1 
 const later = demand('moi', { queue: 'later' })
 out = await show([later])
 check('neuve reportée par un manager : dans Plus tard seul', T.later.length === 1 && T.news.length === 0, T.news)
+out = await show([demand('moi', { queue: 'later', waitingFor: 'la réponse de ops sur la serre' }, 'lue'), demand('moi', { queue: 'later', waitingFor: null }, 'lue')])
+check('reportée : ce qu\'elle attend, dans la liste dépliée et la vue ; rien pour celle qui ne le dit pas', out.full.split('· attend : la réponse de ops sur la serre').length === 2 && out.full.split('attend :').length === 2 && text(out.pane).includes('Plus tard : attend qu\'on la passe en maintenant · attend : la réponse de ops'), text(out.pane))
 // L'arrêt : au repos depuis 25 minutes.
 S.busy = false
 check('au repos : une demande lue le dit, une jamais lue non', urgency.idleMinutes(now, now - 25 * 60_000, true, 10) === 25 && urgency.idleMinutes(now, now - 25 * 60_000, false, 10) === undefined)
@@ -210,6 +212,6 @@ putThreads([{ ...ended, channel: 'invite' }])
 check('annonce : aussi pour une demande tapée, sans appel à yah', (await fils.newsLine($))?.text.includes('2 sur 3 closes'))
 
 const { goPrompt } = await import(M + '/go')
-check('/go : nouvelle consigne', goPrompt('').includes('ce qui est nouveau, puis reporte ce qui peut attendre') && !goPrompt('').includes('range tes Nouvelles'))
+check('/go : nouvelle consigne', goPrompt('').includes('Fais maintenant tout ce que tu peux faire seule') && goPrompt('').includes('(waiting_for)') && !goPrompt('').includes('reporte ce qui peut attendre'))
 console.log(`\n${ok} OK, ${bad} échec(s).`)
 process.exit(bad ? 1 : 0)

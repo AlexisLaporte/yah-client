@@ -96,6 +96,8 @@ export type Task = {
   isToRead?: boolean
   // Ce que yah en dit (threads.ts, Header) : ce qui presse, le jour où elle revient seule, ses rappels.
   urgency?: Urgency; returnsOn?: string; reminders?: string[]
+  // En « plus tard » : ce qu'elle attend, écrit par qui l'a reportée.
+  waitingFor?: string
   // Une question ou une information du bandeau à laquelle la personne ne peut pas répondre d'ici (sa
   // réponse attend yah, le texte n'est pas relevé, ou le fil vaut sur une autre machine) : la raison,
   // dite à la place des boutons de réponse.

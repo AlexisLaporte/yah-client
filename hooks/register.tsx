@@ -665,6 +665,7 @@ function unfoldedLines($: any, e: any, today: string) {
         taskLine($, e, `unfold:${part.kind}:${one.id}`, one, <Text>
           <Text dimColor>{part.kind === 'mine' ? (one.id === currentTask()?.id ? '◐ ' : '○ ') : '  '}</Text>{numberOf($, e, one.id)} {taskMarks($, e, one, today)}<Text dimColor>{clip(one.subject, 150)}</Text>
           {part.kind === 'awaited' && one.carrier ? <Text dimColor> · chez {one.carrier}</Text> : null}
+          {part.kind === 'later' && one.waitingFor ? <Text dimColor> · attend : {one.waitingFor}</Text> : null}
         </Text>),
         ...stepLines($, e, `unfold:${part.kind}:${one.id}`, one),
       ]),
@@ -799,7 +800,10 @@ function paneDetail($: any, e: any, item: PaneItem, items: PaneItem[]) {
 function taskState(kind: TaskKind, task: Task) {
   if (kind === 'mine') return task.isToRead ? 'À lire' : currentTask()?.id === task.id ? 'En cours' : 'À faire'
   if (kind === 'news') return `Nouvelle, de « ${task.by} »`
-  if (kind === 'later') return task.returnsOn ? `Plus tard : revient seule en maintenant le ${shortDay(task.returnsOn)}` : 'Plus tard : attend qu\'on la passe en maintenant'
+  if (kind === 'later') {
+    const back = task.returnsOn ? `revient seule en maintenant le ${shortDay(task.returnsOn)}` : 'attend qu\'on la passe en maintenant'
+    return `Plus tard : ${back}${task.waitingFor ? ` · attend : ${task.waitingFor}` : ''}`
+  }
   return `Portée par « ${task.carrier ?? '?'} »${task.owner ? `, pour ${task.owner}` : ''}`
 }
 

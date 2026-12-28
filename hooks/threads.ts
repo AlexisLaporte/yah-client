@@ -42,6 +42,8 @@ export type Header = {
   // gardé d'un yah plus ancien : la relève complète qui suit la mise à jour du mod les apporte (yah.ts,
   // THREADS_SHAPE).
   reminders?: string[]; returnsOn?: string | null; urgency?: Urgency
+  // Ce qu'attend une demande en « plus tard » ; null ou absent : elle ne le dit pas.
+  waitingFor?: string | null
   // Les étapes (steps.ts) : l'ensemble dont ce fil est une étape, l'étape qu'il attend, et les siennes. Absents d'un
   // yah plus ancien : comme null et [].
   partOf?: { id: number; subject: string; assignee: string } | null; startsAfter?: number | null; steps?: Step[]

@@ -159,6 +159,7 @@ export function clip(text: string, max: number) {
 // (U+2028, U+2029) à l'écriture, mais des fils anciens peuvent en porter.
 export const SUBJECT_MAX = 120
 export const NAME_MAX = 80
+export const WAITING_MAX = 200
 export function oneLine(text: string, max: number) {
   return clip(plainText(text), max)
 }
