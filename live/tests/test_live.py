@@ -24,7 +24,7 @@ def test_shown_then_changed(desk, reads):
     sid = desk.open()
 
     async def go(yah):
-        assert yah.path == "/machines/ici/screens/live" and yah.headers["Authorization"] == "Bearer jeton-essai"
+        assert yah.path == "/machines/ici/screens/live?talks=1" and yah.headers["Authorization"] == "Bearer jeton-essai"
         await asyncio.sleep(0.4)
         assert not yah.got and not reads  # personne ne regarde : aucune capture
         await yah.watch(sid)

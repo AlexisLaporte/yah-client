@@ -1,8 +1,9 @@
 """Ce que cette machine permet de montrer, relu pendant le direct.
 
-La même règle que hooks/copies.ts : `screenCopy` de ~/.config/yah/local.json, une liste de groupes ou true ; le groupe
-est celui où yah range le rôle, d'après la relève de la machine, jamais celui que la session déclare. Tout ce qui ne se
-lit pas, ou d'une autre forme, ne permet rien.
+Deux réglages dans ~/.config/yah/local.json, `screenCopy` pour l'écran, `talkCopy` pour la conversation : chacun une liste
+de groupes, ou true pour toutes les sessions ; l'un n'ouvre jamais l'autre. Le groupe est celui où yah range le rôle,
+d'après la relève de la machine, jamais celui que la session déclare. Tout ce qui ne se lit pas, ou d'une autre forme, ne
+permet rien.
 """
 import json
 import os
@@ -39,13 +40,22 @@ class Place:
     pid: int
 
 
+@dataclass(frozen=True)
+class Heard:
+    """Le transcript d'une session, et depuis quand la montrer. Avec une liste de groupes : depuis qu'elle tient ce rôle
+    dans ce groupe, ce qui précède peut venir d'un groupe qui n'est pas permis ; None si on ne le sait pas, et rien ne se
+    montre. Avec true : tout, 0."""
+    path: str | None
+    since: int | None
+
+
 class Permit:
     def __init__(self, home: Path):
         self.local = home / ".config/yah/local.json"
         self.base = home / ".local/state/claude-pool"
         self._releve: tuple[int, dict[str, dict], dict[str, str]] = (0, {}, {})
 
-    def allowed(self) -> list[str] | bool:
+    def allowed(self, setting: str) -> list[str] | bool:
         """Les groupes permis ; True : toutes les sessions ; une liste vide : rien."""
         try:
             file = open(self.local)
@@ -62,7 +72,7 @@ class Permit:
                 raw = json.load(file)
             except ValueError:
                 return []
-        value = raw.get("screenCopy") if isinstance(raw, dict) else None
+        value = raw.get(setting) if isinstance(raw, dict) else None
         if value is True:
             return True
         if isinstance(value, list) and all(isinstance(one, str) and GROUP.fullmatch(one) for one in value):
@@ -86,22 +96,40 @@ class Permit:
         _, items, renamed = self._releve
         return items.get(renamed.get(key(role), key(role)))
 
-    def refusal(self, entry: dict) -> bool:
-        """Vrai si le réglage ou le groupe du rôle ne permet pas de montrer cette session."""
-        allowed = self.allowed()
+    def _since(self, entry: dict, setting: str) -> int | None | str:
+        """Depuis quand ce réglage permet de montrer cette session (Heard.since), ou « setting » s'il ne le permet pas."""
+        allowed = self.allowed(setting)
         if allowed is True:
-            return False
+            return 0
         actor = self._actor(entry["role"]) if allowed and isinstance(entry.get("role"), str) else None
-        return not (actor and actor.get("status") == "active" and actor.get("group") in allowed)
+        if not (actor and actor.get("status") == "active" and actor.get("group") in allowed):
+            return "setting"
+        dates = (entry.get("roleAt"), actor.get("groupAt"))
+        return max(dates) if all(isinstance(one, int) and one > 0 for one in dates) else None
 
-    def look(self, sid: str) -> Place | str:
-        """Où lire cette session, ou pourquoi elle ne se montre pas (« closed », « setting », « terminal »)."""
+    def _entry(self, sid: str) -> dict | None:
+        """L'inscription de cette session au registre, si elle est ouverte."""
         entry = read_json(self.base / f"sessions/{sid}.json") if SID.fullmatch(sid) else None
         if not isinstance(entry, dict) or entry.get("sid") != sid or entry.get("closedAt") or not isinstance(entry.get("pid"), int) \
                 or not isinstance(entry.get("at"), int) or time.time() * 1000 - entry["at"] > ENTRY_STALE_MS or not started(entry["pid"]):
-            return "closed"
-        if self.refusal(entry):
-            return "setting"
+            return None
+        return entry
+
+    def hear(self, sid: str) -> Heard | str:
+        """Où lire sa conversation, ou pourquoi elle ne se montre pas (« closed », « setting »)."""
+        entry = self._entry(sid)
+        since = self._since(entry, "talkCopy") if entry else "closed"
+        if isinstance(since, str):
+            return since
+        path = entry.get("transcript")
+        return Heard(path if isinstance(path, str) and path.startswith("/") else None, since)
+
+    def look(self, sid: str) -> Place | str:
+        """Où lire son écran, ou pourquoi il ne se montre pas (« closed », « setting », « terminal »)."""
+        entry = self._entry(sid)
+        since = self._since(entry, "screenCopy") if entry else "closed"
+        if isinstance(since, str):
+            return since
         place = entry["term"].get("place") if isinstance(entry.get("term"), dict) else None
         names = [place.get(name) for name in ("socket", "pane", "server", "started")] if isinstance(place, dict) else [None]
         if not all(isinstance(one, str) and one for one in names):

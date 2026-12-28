@@ -1,7 +1,7 @@
 # Lance la copie installée d'une version donnée, jamais le dossier de travail :
 #   uv tool install "git+https://github.com/AlexisLaporte/yah-client@<commit>#subdirectory=live"
 [Unit]
-Description=yah-live : l'écran des sessions regardées, envoyé à yah en lecture seule
+Description=yah-live : l'écran et la conversation des sessions regardées, envoyés à yah en lecture seule
 
 [Service]
 ExecStart=%h/.local/bin/yah-live

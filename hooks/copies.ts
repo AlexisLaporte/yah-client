@@ -5,6 +5,7 @@ import { GROUP, readReleve, renamer, yahDir } from './store'
 import type { ActorRow } from './store'
 import { forgetTalks, takeTalk } from './talks'
 import { exec, key, readJson, writeAtomic } from './util'
+import { WATCHED_STALE_MS } from './watched'
 import { call, isLeaseHolder, isUnreachable, logOnce, yahMachine } from './yah'
 
 // ---------- Copie de la conversation ----------
@@ -21,14 +22,11 @@ import { call, isLeaseHolder, isUnreachable, logOnce, yahMachine } from './yah'
 
 const COPY_MS = 2500
 const OLD_MS = 10 * 60_000
-// La liste des regardées vieillit sans battement pour la redemander (le mod rechargé : la boucle de
-// l'ancien chargement s'arrête d'elle-même).
-const WATCHED_STALE_MS = 15_000
 
 // ---------- Le réglage du poste ----------
-// À côté de client.json, et que le poste seul décide : {"talkCopy": ["atelier"]}, les groupes permis ; screenCopy, lu
-// par live/, accepte aussi true. talkCopy, non : une conversation peut porter ce qu'un masque de
-// secrets ne reconnaît pas. Un fichier à part : client.json refuse un champ inconnu, et les versions en service s'y
+// À côté de client.json, et que le poste seul décide : {"talkCopy": ["atelier"]}, les groupes permis ; live/ le lit
+// aussi, et screenCopy. true, toutes les sessions, vaut pour live/ seul, qui masque les secrets : d'ici, rien ne
+// part. Un fichier à part : client.json refuse un champ inconnu, et les versions en service s'y
 // couperaient.
 const LOCAL_FILE = 'local.json'
 const LOCAL_FIELDS = ['screenCopy', 'talkCopy'] as const
@@ -103,7 +101,7 @@ async function readLocal($: any, path: string): Promise<string[] | undefined> {
 
 // Un champ d'une autre forme, ou un seul nom de groupe impossible, coupe la copie entière.
 async function talkGroups($: any, path: string, value: unknown): Promise<string[]> {
-  if (value === undefined || value === false) return []
+  if (value === undefined || typeof value === 'boolean') return []
   if (Array.isArray(value) && value.every(one => typeof one === 'string' && GROUP.test(one))) return value
   await logOnce($, `${path} : talkCopy : une liste de groupes attendue ; copie coupée`)
   return []
@@ -123,34 +121,10 @@ async function sessionUid($: any): Promise<string> {
 const TALKS = { watched: [] as string[], askedAt: 0, oldAt: 0, isAsking: false, isRunning: false, isShown: false }
 
 // Les sessions regardées, dans le cache de la machine : { at, talks }.
-const WATCHED_FILE = 'regardees.json'
+export const WATCHED_FILE = 'regardees.json'
 
 function watchedPath() {
   return `${yahDir()}/${WATCHED_FILE}`
-}
-
-// L'écran en direct (live/, un programme à part) : il note de même les sessions regardées, et n'envoie rien d'une
-// session avant qu'elle ait dit, ici, qu'elle le montre sous son invite.
-const LIVE_FILE = 'regardees-direct.json'
-let isLiveSaid = false
-
-// Ce que le site regarde de cette session en ce moment : sa conversation, dont la session du bail vient
-// d'envoyer la copie ; son écran, que le programme du direct suit.
-export async function watchedHere($: any): Promise<{ isLive: boolean; isTalk: boolean }> {
-  const now = await $.clock.now()
-  const holds = (seen: any, field: 'sids' | 'talks') =>
-    typeof seen?.at === 'number' && now - seen.at < WATCHED_STALE_MS && Array.isArray(seen[field]) && seen[field].includes(S.sid)
-  const [seen, live] = await Promise.all([readJson($, watchedPath()), readJson($, `${yahDir()}/${LIVE_FILE}`)])
-  return { isLive: holds(live, 'sids'), isTalk: holds(seen, 'talks') }
-}
-
-// Le signe est sous l'invite (status.tsx) : le programme du direct peut envoyer. Redit à chaque battement, retiré ensuite.
-export async function sayLiveShown($: any, isLive: boolean) {
-  if (!isLive && !isLiveSaid) return
-  const path = `${yahDir()}/regardees-vues/${S.sid}`
-  if (isLive) await writeAtomic($, path, String(await $.clock.now()))
-  else await $.fs.remove(path)
-  isLiveSaid = isLive
 }
 
 async function noteWatched($: any, now: number, talks: string[]) {

@@ -1,4 +1,4 @@
-"""Le masque des secrets, sur l'écran entier, avant l'envoi.
+"""Le masque des secrets, sur l'écran entier et sur chaque texte d'une conversation, avant l'envoi.
 
 Les mêmes formes que yah (yah/mask.py), qu'un essai compare. Un filet, pas une garantie : une valeur sans forme ni
 nom connus passe. L'écran est relu dix fois par seconde : le temps du masque suit la taille de l'écran, quel que soit
@@ -24,6 +24,16 @@ Place = tuple[int, int]  # la ligne, la case
 
 def _spans(whole: str) -> list[tuple[int, int]]:
     return [found.span() for found in SECRETS.finditer(whole)] + [(found.end(found.lastindex), found.end()) for found in NAMED.finditer(whole)]
+
+
+def hidden(text: str) -> str:
+    """Le texte, chaque secret remplacé par huit points : ni sa valeur ni sa longueur."""
+    out, last = [], 0
+    for start, end in sorted(_spans(text)):
+        if end > last:
+            out += [text[last:max(last, start)], DOT * 8 if start >= last else ""]
+            last = end
+    return "".join(out) + text[last:]
 
 
 def _is_margin(cell: Cell) -> bool:

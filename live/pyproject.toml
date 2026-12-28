@@ -1,7 +1,7 @@
 [project]
 name = "yah-live"
-version = "0.1.0"
-description = "Envoie à yah, en direct et en lecture seule, l'écran des sessions que la personne regarde."
+version = "0.2.0"
+description = "Envoie à yah, en direct et en lecture seule, l'écran et la conversation des sessions que la personne regarde."
 requires-python = ">=3.12"
 dependencies = ["websockets==15.0.1"]
 

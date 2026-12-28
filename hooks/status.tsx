@@ -1,11 +1,12 @@
 import { archivedNamed, titleOf } from './cards'
-import { sayLiveShown, watchedHere } from './copies'
+import { WATCHED_FILE } from './copies'
 import { readReleve } from './store'
 import { twinLabel, twinOf } from './twins'
 import { L, S } from './state'
 import type { Status } from './state'
 import { hhmm, key } from './util'
-import { mailPause, publishedMod } from './yah'
+import { isNewlyWatched, isNoted, sayShown, watchedHere } from './watched'
+import { logOnce, mailPause, publishedMod } from './yah'
 import { modStatus } from './version'
 
 // ---------- Ligne sous l'invite ----------
@@ -15,7 +16,8 @@ import { modStatus } from './version'
 // attendent la personne sont signalées par les titres d'onglets du terminal.
 export async function showStatus($: any) {
   const next: Status = { group: S.group }
-  const { isLive, isTalk } = await watchedHere($)
+  // La conversation part du programme du direct ou, là où il ne tourne pas, de la session du bail (copies.ts).
+  const live = await watchedHere($), { isLive } = live, isTalk = live.isTalk || (await isNoted($, WATCHED_FILE, 'talks'))
   if (isLive || isTalk) next.watched = `${isLive && isTalk ? 'écran et conversation regardés' : isTalk ? 'conversation regardée' : 'écran regardé'} sur le site de yah`
   if (S.fiche) {
     const title = titleOf(S.fiche)
@@ -39,7 +41,22 @@ export async function showStatus($: any) {
     L.status = next
     $.ui.invalidate('ui.render')
   }
-  await sayLiveShown($, isLive)
+  await sayShown($, live)
+}
+
+// La personne ouvre la session sur le site : le signe se pose aussitôt, et ce qu'elle regarde part après lui. Le
+// battement seul la ferait attendre plusieurs secondes.
+let isLooking = false
+export async function signWatched($: any) {
+  if (isLooking || !S.sid || !S.base) return
+  isLooking = true
+  try {
+    if (await isNewlyWatched($)) await showStatus($)
+  } catch (err: any) {
+    await logOnce($, `signe du direct : ${err?.message ?? err}`)
+  } finally {
+    isLooking = false
+  }
 }
 
 export function statusRow($: any, e: any) {

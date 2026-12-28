@@ -16,7 +16,7 @@ import { H, HISTORY_COMMAND, closeHistory, historyLines, moveHistory, openHistor
 import { closeEntry, machineName, noteTurnStart, writeEntry } from './registry'
 import { chooseRole, currentRoleText, ficheText, refreshFiche, rolesText } from './roles'
 import { G, S, T, type Task } from './state'
-import { statusRow, showStatus } from './status'
+import { signWatched, statusRow, showStatus } from './status'
 import { isClosedStep, progressText, stepMark } from './steps'
 import { MINE_SHOWN, commentTask, currentTask, personSays, rereadDone, signalWaiting, turnEnds, turnTakes } from './tasks'
 import { tick } from './tick'
@@ -874,6 +874,8 @@ async function bandPane($: any, e: any) {
 // store, yah, texts, twins, groups, cards, directory, chantier, roles, tasks, registry, mail, identity, status, tick, open, memory.
 
 const BEAT_MS = 5000
+// La note des sessions regardées (watched.ts) : une date de fichier, relue à part.
+const SIGN_MS = 500
 const ROLE_PANE = 'role'
 const filter = atom({ plugin: 'yah', key: 'filter' } as const, '', { shape: 'filter-1' })
 const view = atom({ plugin: 'yah', key: 'view' } as const, 'card', { shape: 'view-1' })
@@ -1243,6 +1245,7 @@ export const register: Register = (on, options) => {
     // lent (grosses conversations, beaucoup de sessions) le faisait couper, et la session
     // restait sans battement jusqu'à sa relance. Il part à côté, un seul à la fois.
     $.clock.every(BEAT_MS, () => void beat($))
+    $.clock.every(SIGN_MS, () => void signWatched($))
     void beat($)
     return next(e)
   })

@@ -64,9 +64,9 @@ class Desk:
     def type(self, sid: str, text: str) -> None:
         self.tmux("send-keys", "-t", self.pane(sid), "-l", text)
 
-    def noted(self) -> list[str]:
+    def noted(self, kind: str = "sids") -> list[str]:
         path = self.base / "yah/regardees-direct.json"
-        return json.loads(path.read_text())["sids"] if path.exists() else []
+        return json.loads(path.read_text())[kind] if path.exists() else []
 
 
 class Yah:
@@ -85,7 +85,14 @@ class Yah:
             self.got.append((time.monotonic(), json.loads(text)))
 
     async def watch(self, *sids: str) -> None:
-        await self.links[-1].send(json.dumps({"watch": list(sids)}))
+        """Comme un yah qui ne connaît que les écrans."""
+        await self.say(watch=list(sids))
+
+    async def talks(self, *sids: str) -> None:
+        await self.say(watch=[], talks=list(sids))
+
+    async def say(self, **message: object) -> None:
+        await self.links[-1].send(json.dumps(message))
 
     def of(self, sid: str) -> list[dict]:
         return [one for _, one in self.got if one["sid"] == sid]
@@ -121,8 +128,8 @@ def live(desk: Desk, scenario, shows: bool = True) -> None:
 
             async def mod() -> None:
                 while True:
-                    for sid in desk.noted():
-                        (desk.base / f"yah/regardees-vues/{sid}").write_text(str(int(time.time() * 1000)))
+                    for answer in (*desk.noted(), *(f"{sid}.talk" for sid in desk.noted("talks"))):
+                        (desk.base / f"yah/regardees-vues/{answer}").write_text(str(int(time.time() * 1000)))
                     await asyncio.sleep(0.02)
             tasks = [asyncio.create_task(main.serve(desk.home)), *([asyncio.create_task(mod())] if shows else [])]
             try:

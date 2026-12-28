@@ -204,7 +204,7 @@ await run(async () => {
     ['permise pour un autre groupe', { talkCopy: ['jardin'] }, [{ name: ME, group: 'atelier' }], {}, 0],
     ['réglage absent', {}, [{ name: ME, group: 'atelier' }], {}, 0],
     ['liste vide', { talkCopy: [] }, [{ name: ME, group: 'atelier' }], {}, 0],
-    ['true n\'est pas une liste', { talkCopy: true }, [{ name: ME, group: 'atelier' }], {}, 0],
+    ['true : le programme du direct s\'en charge, rien ne part d\'ici', { talkCopy: true }, [{ name: ME, group: 'atelier' }], {}, 0],
     ['une liste avec autre chose qu\'un nom de groupe', { talkCopy: ['atelier', '*'] }, [{ name: ME, group: 'atelier' }], {}, 0],
     ['groupe non listé dans yah, même si la session déclare un groupe listé', { talkCopy: G }, [{ name: ME, group: 'jardin' }], {}, 0],
     ['rôle transverse', { talkCopy: G }, [{ name: ME, group: null }], {}, 0],
@@ -289,7 +289,7 @@ await run(async () => {
 
   check('aucun envoi ne porte le secret', sent.length > 5 && !JSON.stringify(sent).includes(SECRET))
   fs.unlinkSync(path)
-  const found = execFileSync('sh', ['-c', `grep -rlE "${SECRET}|Réponse 49|Été fini" "$1" || true`, 'sh', at.B], { encoding: 'utf8' })
+  const found = execFileSync('sh', ['-c', `grep -rlE --exclude-dir=live "${SECRET}|Réponse 49|Été fini" "$1" || true`, 'sh', at.B], { encoding: 'utf8' })
   check('rien de la conversation sur le disque ni au journal', !found.trim(), found)
   if (at.errors()) console.log(at.errors())
 })
