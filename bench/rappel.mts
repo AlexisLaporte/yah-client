@@ -1,5 +1,5 @@
 // Banc du rappel des tâches : il ne lance jamais de tour ; dû après une ouverture, une reprise ou un résumé, il se
-// joint une fois au tour suivant, parti d'un message de la personne ou des fils nouveaux. Des fils écrits à la main,
+// joint une fois au tour suivant, parti d'un message de la personne ou des fils nouveaux ; et ce qui attend la personne à la fin d'un tour. Des fils écrits à la main,
 // sans serveur ; les crochets du mod sont ceux que register pose.
 // Lancé par test_bench.py : BENCH_HOME (un dossier vide), BENCH_MOD (la copie du mod).
 import fs from 'node:fs'
@@ -131,5 +131,22 @@ await vues.noteStart($)
 await rest($)
 got = await types($)
 check('le mod rechargé dans une session ouverte : aucun tour, rien de joint', !turns.length && !got.context, { turns, got })
+// La fin d'un tour : celui que la ligne des fils ouvre n'est pas pour la personne, et n'efface pas une réponse d'avant.
+const LINE = 'The yah plugin sent a message:\n✉ Nouveau pour « essai dev » : n° 1'
+const turn = async (text: string, during?: () => Promise<unknown>) => {
+  await hooks.get('turn.start')($, { text, turnId: 't' }, async () => ({ turnId: 't' })).catch(() => undefined)
+  await during?.()
+  await hooks.get('turn.complete')($, { reason: 'answer' }, async () => ({ text: 'fait' })).catch(() => undefined)
+  return S.doneAt
+}
+S.doneAt = undefined
+check('un tour du courrier : rien n\'attend la personne', (await turn(LINE)) === undefined, S.doneAt)
+const answered = await turn('dis oui')
+check('un tour de la personne : sa réponse l\'attend', typeof answered === 'number', answered)
+late += 60_000
+check('puis un tour du courrier : la même réponse, à sa date', (await turn(LINE)) === answered, { answered, now: S.doneAt })
+late += 60_000
+const during = await turn(LINE, () => types($, { text: 'et toi ?' }))
+check('la personne écrit pendant un tour du courrier : sa fin l\'attend', typeof during === 'number' && during > answered!, during)
 console.log(`\n${ok} OK, ${bad} échec(s).`)
 process.exit(bad ? 1 : 0)

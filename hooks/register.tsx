@@ -7,7 +7,7 @@ import { refreshDirectory } from './directory'
 import { findDirGroup } from './groups'
 import { readReleve } from './store'
 import { groupOf, loadIdentity } from './identity'
-import { LINE_HEAD } from './fils'
+import { LINE_HEAD, isLineTurn } from './fils'
 import { WAKE, defaultMaxOpen, threshold } from './wake'
 import { hasTools, refreshTools, startTools, toolCall } from './outils'
 import { NO_ANSWER, bandAct, commentThread, noteCompacted, noteStart, noteTurnEnd, shortNumber, takeReminder } from './vues'
@@ -1213,13 +1213,15 @@ export const register: Register = (on, options) => {
   on('prompt.submit', async ($, e, next) => {
     S.doneAt = undefined
     S.askingSince = undefined
-    S.isMailTurn = LINE_HEAD.test(String((e as any).text ?? ''))
+    const isLine = LINE_HEAD.test(String((e as any).text ?? ''))
     // Un tour de la personne : la session réveillée est reprise, elle reste ouverte.
-    if (!S.isMailTurn) S.wokenAt = undefined
+    if (!isLine) S.wokenAt = undefined
     const kind = (e as any).origin?.kind
     // Une fois tapé par la personne, le tour reste le sien jusqu'à sa fin, même si une
     // notification (tâche de fond, sous-agent) s'insère ensuite : ses demandes s'y ferment.
-    const isPerson = (kind === 'composer' || kind === 'bridge') && !S.isMailTurn && !(e as any).isMeta && !(e as any).command
+    const isPerson = (kind === 'composer' || kind === 'bridge') && !isLine && !(e as any).isMeta && !(e as any).command
+    // Un message tapé pendant un tour du courrier : la fin de ce tour lui répond aussi.
+    if (isPerson) S.isMailTurn = false
     if (isPerson && !(await read($, personTurn))) {
       const now = await $.clock.now()
       await update($, personTurn, () => now)
@@ -1279,6 +1281,8 @@ export const register: Register = (on, options) => {
     if (e.agentId === undefined) {
       S.busy = true
       S.refusal = undefined
+      // Ici et non dans prompt.submit : Claude Code n'y appelle pas le mod pour ce que le mod soumet lui-même.
+      S.isMailTurn = isLineTurn(e.text)
       T.turnStartAt = await $.clock.now()
       noteTurnStart(T.turnStartAt)
       await update($, turnOn, () => T.turnStartAt)
@@ -1310,8 +1314,9 @@ export const register: Register = (on, options) => {
       S.busy = false
       await update($, turnOn, () => 0)
       S.askingSince = undefined
-      // Un tour ouvert par le courrier d'une autre session a répondu à elle, pas à la personne.
-      S.doneAt = e.reason === 'aborted' || S.isMailTurn ? undefined : await $.clock.now()
+      // Un tour ouvert par le courrier d'une autre session a répondu à elle, pas à la personne : une réponse d'avant,
+      // que la personne n'a peut-être pas vue, reste à voir, à sa date.
+      if (!S.isMailTurn) S.doneAt = e.reason === 'aborted' ? undefined : await $.clock.now()
       S.lastTurnAt = await $.clock.now()
       if (e.reason === 'error') S.refusal ??= { at: S.lastTurnAt, error: 'unknown' }
       // Une demande de prompt.context faite avant ce tour, et toujours sans appel à sa fin : un plugin

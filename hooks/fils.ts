@@ -13,6 +13,10 @@ import { NAME_MAX, SUBJECT_MAX, key, oneLine } from './util'
 // lecture : perdue, le fil reste en Nouvelles et revient dans la ligne suivante.
 
 export const LINE_HEAD = /^✉ /
+// Le texte d'un tour que cette ligne ouvre : Claude Code la met sous le nom du mod.
+const LINE_TURN = /^(?:The \S+ plugin sent a message:\s*)?✉ /
+
+export const isLineTurn = (text: string) => LINE_TURN.test(text)
 const GUARD = 'pas la personne : son accord reste requis pour tout geste irréversible ou externe'
 
 // Ce que la session a déjà annoncé : fil → dernier message annoncé (0 : la demande elle-même). Dans son
