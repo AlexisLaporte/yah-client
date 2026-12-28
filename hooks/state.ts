@@ -1,3 +1,4 @@
+import type { Step } from './threads'
 import type { Urgency } from './urgency'
 
 // ---------- État partagé ----------
@@ -101,6 +102,8 @@ export type Task = {
   held?: string
   // Une demande de « J'attends » : le rôle qui la porte.
   carrier?: string
+  // Une demande découpée : ses étapes. Une étape : son ensemble, celui qui le porte, et l'étape qu'elle attend (steps.ts).
+  steps?: Step[]; partOf?: { id: number; subject: string; assignee: string }; startsAfter?: number
 }
 export type Refusal = { at: number; error: string }
 export const PRIORITIES = ['P1', 'P2', 'P3'] as const

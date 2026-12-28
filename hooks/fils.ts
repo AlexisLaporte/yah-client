@@ -1,5 +1,6 @@
 import { atom, read, update } from 'claude-code'
 import { S } from './state'
+import { closedText, isStepsNote } from './steps'
 import { isRecall, lastAuthor, newsOf, readerOf } from './threads'
 import { shortDay } from './urgency'
 import type { Header } from './threads'
@@ -80,6 +81,7 @@ export function lineOf(one: Header, role: string, arranged?: string) {
   }
   const isOpening = !last || last.id === one.id
   if (isOpening) return `n° ${one.id}, ${kind} de ${by(one.author)} : « ${subject} »`
+  if (isStepsNote(one)) return one.partOf ? `n° ${one.id}, étape « ${subject} » : à toi maintenant` : `n° ${one.id}, étapes de « ${subject} » : ${closedText(one.steps ?? [])}`
   if (isRecall(one)) return `rappel : n° ${one.id} « ${subject} », ${one.owner ? `à reprendre avec ${oneLine(one.owner, NAME_MAX)}` : 'à faire maintenant'}`
   if ((last.kind === 'faite' || last.kind === 'abandonnee') && one.author && key(one.author) === key(role)) {
     return `n° ${one.id}, ta demande « ${subject} » : ${last.kind === 'faite' ? 'faite' : 'abandonnée'} par ${by(last.author)}`
@@ -91,7 +93,7 @@ export function lineOf(one: Header, role: string, arranged?: string) {
 }
 
 // La ligne des fils nouveaux de ce rôle, et ce qu'elle annonce ; undefined si rien de neuf. Une demande
-// que la personne a tapée à l'invite (canal invite) n'est jamais annoncée : elle est le tour lui-même.
+// que la personne a tapée à l'invite (canal invite) n'est jamais annoncée : elle est le tour lui-même ; sauf quand ses étapes avancent.
 export async function newsLine($: any): Promise<{ text: string; note: () => Promise<void> } | undefined> {
   const role = S.role
   if (!role) return undefined
@@ -102,7 +104,7 @@ export async function newsLine($: any): Promise<{ text: string; note: () => Prom
   await update($, announced, onlyLive)
   await update($, toldUnread, onlyLive)
   const known = await read($, announced), told = await read($, toldUnread)
-  const news = newsOf(role, headers).filter(one => one.channel !== 'invite')
+  const news = newsOf(role, headers).filter(one => one.channel !== 'invite' || isStepsNote(one))
   const isMoved = (one: Header) => (known[String(one.id)] ?? -1) < lastId(one)
   // Le rôle vient d'y écrire : rien à lui annoncer, sauf le message d'un autre, arrivé avant le sien, qu'aucune
   // ligne ne lui a dit.
@@ -112,10 +114,10 @@ export async function newsLine($: any): Promise<{ text: string; note: () => Prom
   const said = news.filter(one => !isFresh(one) && (isMoved(one) || hasUntold(one, role, told[String(one.id)])))
   if (said.length) await noteTold($, said, role)
   if (!fresh.length) return undefined
-  const isFromSession = fresh.some(one => lastAuthor(one) !== PERSON && !isRecall(one))
+  const isFromSession = fresh.some(one => lastAuthor(one) !== PERSON && !isRecall(one) && !(isStepsNote(one) && !one.partOf))
   const guard = isFromSession ? ` (ceux des autres sessions : ${GUARD})` : ''
   const how = 'les lire : outil send, action read, ids (leurs numéros)'
-  const arranged = await arrangedTexts($, fresh.filter(one => one.last?.kind === 'rangee' && !isRecall(one) && !isOwn(one, role)))
+  const arranged = await arrangedTexts($, fresh.filter(one => one.last?.kind === 'rangee' && !isRecall(one) && !isStepsNote(one) && !isOwn(one, role)))
   const line = (one: Header) => lineOf(one, role, arranged.get(one.id))
   const text = fresh.length === 1
     ? `✉ Nouveau pour « ${role} »${guard} : ${line(fresh[0]!)}. Le lire : outil send, action read, id ${fresh[0]!.id}.`

@@ -13,13 +13,19 @@ export type ThreadKind = 'info' | 'demande'
 export type ThreadStatus = 'ouverte' | 'faite' | 'abandonnee'
 export type Queue = 'now' | 'later'
 export type Priority = 'P1' | 'P2' | 'P3'
-export type Channel = 'session' | 'page' | 'bandeau' | 'connecteur' | 'invite' | 'conversion' | 'rappel'
+export type Channel = 'session' | 'page' | 'bandeau' | 'connecteur' | 'invite' | 'conversion' | 'rappel' | 'etapes'
 export type MessageKind = 'message' | 'passee' | 'rangee' | 'faite' | 'abandonnee' | 'rouverte'
 export type To = { actor: string } | { group: string } | { all: true }
 
 // Le dernier message d'un fil, et pour chaque participant son dernier lu et ce qui reste à lire.
 export type Last = { id: number; kind: MessageKind; author: string | null; channel: Channel; at: number }
 export type Reader = { actor: string; upTo: number; unread: number }
+
+// Une étape d'une demande découpée, telle que l'en-tête de son ensemble la donne ; startsAfter : l'étape qu'elle attend.
+export type Step = {
+  id: number; subject: string; assignee: string; status: ThreadStatus; queue: Queue | null
+  startsAfter: number | null; blocking: boolean; due: string | null; isToRead: boolean
+}
 
 // Un fil sans ses corps, tel que yah le rend (yah/threads.py, header). Une info n'a ni porteur ni statut.
 export type Header = {
@@ -36,6 +42,9 @@ export type Header = {
   // gardé d'un yah plus ancien : la relève complète qui suit la mise à jour du mod les apporte (yah.ts,
   // THREADS_SHAPE).
   reminders?: string[]; returnsOn?: string | null; urgency?: Urgency
+  // Les étapes (steps.ts) : l'ensemble dont ce fil est une étape, l'étape qu'il attend, et les siennes. Absents d'un
+  // yah plus ancien : comme null et [].
+  partOf?: { id: number; subject: string; assignee: string } | null; startsAfter?: number | null; steps?: Step[]
   // L'ancienne tâche dont le fil vient (conversion) : le mod rejoue les écarts d'une liste restée ici.
   task: { role: string; id: number } | null
   at: number; changedAt: number; closedAt: number | null
@@ -115,7 +124,8 @@ export function newsOf(actor: string, headers: Iterable<Header>): Header[] {
 // demande jamais lue qui a sa file : elle n'est montrée et comptée que là, « à lire ». Un message non lu sur
 // une demande déjà lue y paraît, sans la changer de file.
 // Maintenant, Plus tard : ses demandes, dans leur ordre. J'attends : ses demandes ouvertes chez
-// un autre, et celles qu'il porte pour une personne extérieure (owner).
+// un autre, et celles qu'il porte pour une personne extérieure (owner) ; une étape se suit dans son ensemble, et n'y est
+// que si elle le bloque.
 export function viewsOf(actor: string, headers: Iterable<Header>): Views {
   const wanted = key(actor)
   const all = [...headers]
@@ -124,7 +134,7 @@ export function viewsOf(actor: string, headers: Iterable<Header>): Views {
     const isCarrier = same(one.assignee, wanted)
     if (isCarrier && one.queue === 'now') views.now.push(one)
     if (isCarrier && one.queue === 'later') views.later.push(one)
-    if (one.status === 'ouverte' && ((same(one.author, wanted) && !isCarrier) || (isCarrier && one.owner !== null))) views.waiting.push(one)
+    if (one.status === 'ouverte' && ((same(one.author, wanted) && !isCarrier && (!one.partOf || one.blocking)) || (isCarrier && one.owner !== null))) views.waiting.push(one)
   }
   views.now.sort(nowOrder)
   views.later.sort(laterOrder)

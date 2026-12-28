@@ -50,6 +50,8 @@ export async function closeTyped($: any, task: Task, answer: string) {
   await closeThread($, id, 'faite', result, { version: header.version, idempotencyKey: crypto.randomUUID() }).catch(async (err: any) => {
     // Changée entre-temps (412) : quelqu'un l'a touchée, elle reste comme elle est.
     if (err instanceof ThreadRefused && err.status === 412) return
+    // Découpée, et une de ses étapes est ouverte : elle reste à faire jusqu'à la dernière.
+    if (err instanceof ThreadRefused && err.code === 'steps_open') return
     await logOnce($, `yah : la demande tapée n° ${id} n'a pas été close (${clip(String(err?.message ?? err), 300)})`)
   })
 }

@@ -21,11 +21,11 @@ const bodies = new Map<number, { last: number; text: string; place: BandPlace }>
 
 // Le numéro d'une demande tel que la personne le voit : « n° » et ses trois derniers chiffres, ceux
 // qu'elle dit à la session (« termine 852 » ; outils task, ask et send). Entier quand une autre demande
-// de l'écran (files, bandeau, réponses à relire, among : les lignes de l'historique) finit par les mêmes
+// de l'écran (files, étapes, bandeau, réponses à relire, among : les lignes de l'historique) finit par les mêmes
 // trois chiffres. Les sessions et les outils gardent le numéro entier.
 export function shortNumber(id: number, among: { id: number }[] = []): string {
   const tail = (n: number) => String(n).padStart(3, '0').slice(-3)
-  const isShared = [...T.mine, ...T.news, ...T.later, ...T.awaited, ...T.band, ...T.reread, ...among].some(one => one.id !== id && tail(one.id) === tail(id))
+  const isShared = [...T.mine, ...T.news, ...T.later, ...T.awaited, ...T.band, ...T.reread, ...among].flatMap(one => [one, ...((one as Task).steps ?? [])]).some(one => one.id !== id && tail(one.id) === tail(id))
   return `n° ${isShared ? id : tail(id)}`
 }
 
@@ -59,6 +59,7 @@ function asTask(one: Header, status: TaskStatus): Task {
     ...(one.blocking ? { blocking: true } : {}), ...(S.role && isToRead(one, S.role) ? { isToRead: true } : {}), ...(one.starred ? { starred: true } : {}),
     ...(one.urgency ? { urgency: one.urgency } : {}), ...(one.returnsOn ? { returnsOn: one.returnsOn } : {}),
     ...(one.reminders?.length ? { reminders: one.reminders } : {}),
+    ...(one.steps?.length ? { steps: one.steps } : {}), ...(one.partOf ? { partOf: one.partOf } : {}), ...(one.startsAfter ? { startsAfter: one.startsAfter } : {}),
   }
 }
 
@@ -78,7 +79,7 @@ function elsewhere(place: BandPlace, isInfo: boolean): string | undefined {
 }
 
 // Ce que l'affichage montre d'un rôle : ses tâches en « maintenant » (hors demandes tapées, qui sont le
-// tour lui-même), ses Nouvelles, son « plus tard », son « J'attends » (avec le rôle qui porte chacune),
+// tour lui-même, sauf découpées : elles lui survivent), ses Nouvelles, son « plus tard », son « J'attends » (avec le rôle qui porte chacune),
 // et le bandeau (questions d'abord, puis infos).
 export async function screenOf($: any): Promise<{ mine: Task[]; news: Task[]; later: Task[]; awaited: Task[]; band: Task[] } | undefined> {
   if (!S.role) return undefined
@@ -104,7 +105,7 @@ export async function screenOf($: any): Promise<{ mine: Task[]; news: Task[]; la
     await update($, askedContexts, (known: Record<string, string>) => Object.fromEntries(Object.entries(known).filter(([id]) => live.has(id))))
   }
   return {
-    mine: views.now.filter(one => one.channel !== 'invite').map(one => asTask(one, 'pending')),
+    mine: views.now.filter(one => one.channel !== 'invite' || !!one.steps?.length).map(one => asTask(one, 'pending')),
     news: views.news.map(one => asTask(one, 'pending')),
     later: views.later.map(one => asTask(one, 'pending')),
     awaited: views.waiting.map(one => ({ ...asTask(one, 'pending'), ...(one.assignee ? { carrier: one.assignee } : {}) })),

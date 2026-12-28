@@ -17,6 +17,7 @@ import { closeEntry, machineName, noteTurnStart, writeEntry } from './registry'
 import { chooseRole, currentRoleText, ficheText, refreshFiche, rolesText } from './roles'
 import { G, S, T, type Task } from './state'
 import { statusRow, showStatus } from './status'
+import { isClosedStep, progressText, stepMark } from './steps'
 import { MINE_SHOWN, commentTask, currentTask, personSays, rereadDone, signalWaiting, turnEnds, turnTakes } from './tasks'
 import { tick } from './tick'
 import { checkMemory, memoryDir, memoryReport, type MemoryReport } from './memory'
@@ -46,8 +47,9 @@ const PANE_OPEN = {
 const UNFOCUSED: Record<PaneId, string> = {
   band: 'Vue d\'ensemble ouverte sans le clavier : ctrl+x tab pour y aller.',
 }
-// La liste dépliée : au plus UNFOLDED_SHOWN titres par file, puis leur nombre.
+// La liste dépliée : au plus UNFOLDED_SHOWN titres par file, et STEPS_SHOWN étapes par demande, puis leur nombre.
 const UNFOLDED_SHOWN = 20
+const STEPS_SHOWN = 8
 
 // Les touches du bandeau et de la vue sont quatre majuscules : Maj+A agrandit (ouvre ou ferme la
 // vue d'ensemble), Maj+E répond, Maj+C annule, Maj+T déplie ou replie la liste des tâches. Elles
@@ -616,6 +618,40 @@ function taskMarks($: any, e: any, task: Task, today: string) {
   return <Text color={color} dimColor={!color}>{marks} · </Text>
 }
 
+// Une ligne de la liste, avec à droite un mot que son titre, coupé s'il le faut, ne pousse jamais dehors.
+function lineWith($: any, e: any, id: string, line: unknown, end: unknown) {
+  const { Box, Text } = $.ui.resolve(e)
+  return (
+    <Box key={id} flexDirection="row">
+      <Box flexShrink={1}><Text wrap="truncate-end">{line}</Text></Box>
+      <Box flexShrink={0}><Text dimColor>{end}</Text></Box>
+    </Box>
+  )
+}
+
+// Une demande de la liste ; découpée, son avancement la suit : « 1 sur 3 ».
+function taskLine($: any, e: any, id: string, task: Task, line: unknown) {
+  const { Text } = $.ui.resolve(e)
+  return task.steps ? lineWith($, e, id, line, `  ${progressText(task.steps)}`) : <Text key={id} wrap="truncate-end">{line}</Text>
+}
+
+// Sous une demande, dans la liste dépliée : l'ensemble dont elle est une étape, ou ses étapes, une ligne chacune, avec
+// leur porteur.
+function stepLines($: any, e: any, id: string, task: Task) {
+  const { Text } = $.ui.resolve(e)
+  const after = (startsAfter: number | null | undefined) => startsAfter ? ` · attend ${shortNumber(startsAfter)}` : ''
+  if (task.partOf) {
+    return [lineWith($, e, `${id}:whole`, <Text dimColor>    étape de : {clip(task.partOf.subject, 150)}</Text>, ` (${task.partOf.assignee})${after(task.startsAfter)}`)]
+  }
+  const steps = task.steps ?? []
+  return [
+    ...steps.slice(0, STEPS_SHOWN).map(step => lineWith($, e, `${id}:step:${step.id}`,
+      <Text><Text color={step.status === 'faite' ? 'success' : undefined} dimColor={step.status !== 'faite'}>    {stepMark(step)} </Text>{numberOf($, e, step.id)} <Text dimColor={isClosedStep(step)}>{clip(step.subject, 150)}</Text></Text>,
+      ` · ${step.assignee}${after(step.startsAfter)}`)),
+    ...(steps.length > STEPS_SHOWN ? [<Text key={`${id}:steps:more`} dimColor>    +{steps.length - STEPS_SHOWN}</Text>] : []),
+  ]
+}
+
 // La liste dépliée (Maj+T) : les quatre files, chacune sous son titre, une ligne par tâche (marques et
 // titre), UNFOLDED_SHOWN au plus par file ; une file vide n'est pas montrée.
 function unfoldedLines($: any, e: any, today: string) {
@@ -625,12 +661,13 @@ function unfoldedLines($: any, e: any, today: string) {
     if (!list.length) return []
     return [
       <Text key={`unfold:${part.kind}`} bold>{part.title} ({list.length})</Text>,
-      ...list.slice(0, UNFOLDED_SHOWN).map(one => (
-        <Text key={`unfold:${part.kind}:${one.id}`} wrap="truncate-end">
+      ...list.slice(0, UNFOLDED_SHOWN).flatMap(one => [
+        taskLine($, e, `unfold:${part.kind}:${one.id}`, one, <Text>
           <Text dimColor>{part.kind === 'mine' ? (one.id === currentTask()?.id ? '◐ ' : '○ ') : '  '}</Text>{numberOf($, e, one.id)} {taskMarks($, e, one, today)}<Text dimColor>{clip(one.subject, 150)}</Text>
           {part.kind === 'awaited' && one.carrier ? <Text dimColor> · chez {one.carrier}</Text> : null}
-        </Text>
-      )),
+        </Text>),
+        ...stepLines($, e, `unfold:${part.kind}:${one.id}`, one),
+      ]),
       list.length > UNFOLDED_SHOWN && <Text key={`unfold:${part.kind}:more`} dimColor>  +{list.length - UNFOLDED_SHOWN}</Text>,
     ]
   })
@@ -1410,7 +1447,7 @@ export const register: Register = (on, options) => {
         {idleLine($, e)}
         {isLaterShown && <Text dimColor>Rien en cours · plus tard ({T.later.length})</Text>}
         {T.isUnfolded ? (H.isShown ? historyLines($, e, now) : unfoldedLines($, e, today)) : shown.slice(0, MINE_SHOWN).map(one => (
-          <Text key={`folded:${one.id}`} wrap="truncate-end"><Text dimColor>{isLaterShown ? ' ' : one.id === currentTask()?.id ? '◐' : '○'} </Text>{numberOf($, e, one.id)} {taskMarks($, e, one, today)}<Text dimColor>{clip(one.subject, 150)}</Text></Text>
+          taskLine($, e, `folded:${one.id}`, one, <Text><Text dimColor>{isLaterShown ? ' ' : one.id === currentTask()?.id ? '◐' : '○'} </Text>{numberOf($, e, one.id)} {taskMarks($, e, one, today)}<Text dimColor>{clip(one.subject, 150)}</Text></Text>)
         ))}
         {T.isUnfolded && unfoldedHelp($, e)}
         {others.length > 0 && (
