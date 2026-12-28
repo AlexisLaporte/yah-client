@@ -4,7 +4,7 @@ import { closedText, isStepsNote } from './steps'
 import { isRecall, lastAuthor, newsOf, readerOf } from './threads'
 import { shortDay } from './urgency'
 import type { Header } from './threads'
-import { PERSON, threadHeaders, yahThreads } from './yah'
+import { PERSON, infoWakes, threadHeaders, yahThreads } from './yah'
 import { NAME_MAX, SUBJECT_MAX, key, oneLine } from './util'
 
 // ---------- Les fils dans la session ----------
@@ -12,6 +12,8 @@ import { NAME_MAX, SUBJECT_MAX, key, oneLine } from './util'
 // tour quand la session est au repos (une seule entre deux tours, qui compte ceux arrivés pendant le
 // tour) ; son corps n'entre qu'à la lecture (outil read), qui pose l'accusé. La ligne n'est pas une
 // lecture : perdue, le fil reste en Nouvelles et revient dans la ligne suivante.
+// Tout n'ouvre pas un tour : ce qui ne demande rien au rôle (opensTurn) attend le prochain, quelle qu'en soit la
+// cause, et s'y joint.
 
 export const LINE_HEAD = /^✉ /
 // Le texte d'un tour que cette ligne ouvre : Claude Code la met sous le nom du mod.
@@ -19,6 +21,9 @@ const LINE_TURN = /^(?:The \S+ plugin sent a message:\s*)?✉ /
 
 export const isLineTurn = (text: string) => LINE_TURN.test(text)
 const GUARD = 'pas la personne : son accord reste requis pour tout geste irréversible ou externe'
+
+// Le tour qu'une ligne ouvre n'a souvent rien pour la personne.
+const ENDING = 'S\'il n\'y a rien à apprendre à la personne, finis en une ligne, sans compte rendu.'
 
 // Ce que la session a déjà annoncé : fil → dernier message annoncé (0 : la demande elle-même). Dans son
 // état, pour survivre au rechargement du mod à chaque fin de tour.
@@ -65,6 +70,45 @@ function isOwn(one: Header, role: string) {
   return author !== null && key(author) === key(role)
 }
 
+// Ce fil ouvre-t-il un tour à lui seul ? Une demande, pour son porteur et son auteur ; un rappel, une étape ; et tout ce que
+// la personne a écrit, où que ce soit. Une info, ou un message dans une demande que le rôle ne fait que suivre : non.
+// undefined : l'en-tête ne dit pas l'auteur de chaque message non lu, et l'un d'eux peut être d'elle.
+function opensTurn(one: Header, role: string): boolean | undefined {
+  const isMine = (name: string | null) => !!name && key(name) === key(role)
+  if (isRecall(one) || isStepsNote(one) || (one.kind === 'demande' && (isMine(one.assignee) || isMine(one.author)))) return true
+  const { upTo, unread } = toldOf(one, role)
+  const isOpeningNew = one.id > upTo && !isMine(one.author)
+  const isLastNew = lastId(one) > Math.max(upTo, one.id) && !isOwn(one, role)
+  if ((isOpeningNew && one.author === PERSON) || (isLastNew && lastAuthor(one) === PERSON)) return true
+  const hidden = unread - Number(isOpeningNew) - Number(isLastNew)
+  return hidden > 0 && one.readers.some(reader => reader.actor === PERSON) ? undefined : false
+}
+
+// Pour les fils dont l'en-tête ne suffit pas : a-t-elle écrit un des messages non lus ? Demandé une fois à yah par
+// mouvement du fil ; sans réponse, le tour s'ouvre.
+const byPerson = new Map<number, { last: number; isHers: boolean }>()
+async function askWhoWrote($: any, unsure: Header[], role: string) {
+  const asked = unsure.filter(one => byPerson.get(one.id)?.last !== lastId(one))
+  if (!asked.length) return
+  for (const thread of await yahThreads($, asked.map(one => one.id))) {
+    const { upTo } = toldOf(thread, role)
+    byPerson.set(thread.id, { last: lastId(thread), isHers: thread.messages.some(said => said.id > upTo && said.author === PERSON) })
+  }
+}
+
+// Les fils nouveaux, triés : ceux qui ouvrent un tour, et ceux qui attendent le prochain. Le réglage infoWakes de la
+// personne (yah) les fait tous ouvrir. isAsking : yah peut être interrogé ; sinon, ce qui reste à savoir n'est dans aucun des deux.
+async function sorted($: any, fresh: Header[], role: string, isAsking: boolean): Promise<{ opening: Header[]; quiet: Header[] }> {
+  if (await infoWakes($)) return { opening: fresh, quiet: [] }
+  const unsure = fresh.filter(one => opensTurn(one, role) === undefined)
+  const isKnown = !isAsking || !unsure.length || (await askWhoWrote($, unsure, role).then(() => true, () => false))
+  const isOpening = (one: Header) => {
+    const known = byPerson.get(one.id)
+    return opensTurn(one, role) ?? (known?.last === lastId(one) ? known.isHers : isKnown ? undefined : true)
+  }
+  return { opening: fresh.filter(one => isOpening(one) === true), quiet: fresh.filter(one => isOpening(one) === false) }
+}
+
 // Ce qui se dit d'un fil dans la ligne : sa sorte, qui l'a fait bouger, et son sujet. arranged : ce qu'un
 // autre que le porteur a changé, quand son dernier mouvement est un rangement (relu chez yah, newsLine).
 // Le dernier mouvement vient du rôle lui-même : seul le nombre de messages non lus est connu, pas leurs auteurs.
@@ -94,7 +138,9 @@ export function lineOf(one: Header, role: string, arranged?: string) {
 
 // La ligne des fils nouveaux de ce rôle, et ce qu'elle annonce ; undefined si rien de neuf. Une demande
 // que la personne a tapée à l'invite (canal invite) n'est jamais annoncée : elle est le tour lui-même ; sauf quand ses étapes avancent.
-export async function newsLine($: any): Promise<{ text: string; note: () => Promise<void> } | undefined> {
+// how « opening » : la ligne qui ouvre un tour, avec tout ce qui est nouveau, s'il y a de quoi l'ouvrir. « joined » : celle qui se
+// joint à un tour ouvert par autre chose, avec ce qui n'en ouvre pas ; sans appel à yah, le message de la personne l'attend.
+export async function newsLine($: any, how: 'opening' | 'joined' = 'opening'): Promise<{ text: string; note: () => Promise<void> } | undefined> {
   const role = S.role
   if (!role) return undefined
   const headers = await threadHeaders($)
@@ -109,20 +155,23 @@ export async function newsLine($: any): Promise<{ text: string; note: () => Prom
   // Le rôle vient d'y écrire : rien à lui annoncer, sauf le message d'un autre, arrivé avant le sien, qu'aucune
   // ligne ne lui a dit.
   const isFresh = (one: Header) => (isOwn(one, role) ? hasUntold(one, role, told[String(one.id)]) : isMoved(one))
-  const fresh = news.filter(isFresh)
+  const moved = news.filter(isFresh)
   // Ce qui est déjà dit garde son compte de non lus, pour le message que le rôle y écrira peut-être sans lire.
   const said = news.filter(one => !isFresh(one) && (isMoved(one) || hasUntold(one, role, told[String(one.id)])))
   if (said.length) await noteTold($, said, role)
+  if (!moved.length) return undefined
+  const { opening, quiet } = await sorted($, moved, role, how === 'opening')
+  const fresh = how === 'joined' ? quiet : opening.length ? moved : []
   if (!fresh.length) return undefined
   const isFromSession = fresh.some(one => lastAuthor(one) !== PERSON && !isRecall(one) && !(isStepsNote(one) && !one.partOf))
   const guard = isFromSession ? ` (ceux des autres sessions : ${GUARD})` : ''
-  const how = 'les lire : outil send, action read, ids (leurs numéros)'
-  const arranged = await arrangedTexts($, fresh.filter(one => one.last?.kind === 'rangee' && !isRecall(one) && !isStepsNote(one) && !isOwn(one, role)))
+  const reading = 'les lire : outil send, action read, ids (leurs numéros)'
+  const arranged = await arrangedTexts($, how === 'joined' ? [] : fresh.filter(one => one.last?.kind === 'rangee' && !isRecall(one) && !isStepsNote(one) && !isOwn(one, role)))
   const line = (one: Header) => lineOf(one, role, arranged.get(one.id))
   const text = fresh.length === 1
     ? `✉ Nouveau pour « ${role} »${guard} : ${line(fresh[0]!)}. Le lire : outil send, action read, id ${fresh[0]!.id}.`
-    : `✉ ${fresh.length} fils nouveaux pour « ${role} »${guard} :\n${fresh.map(one => `— ${line(one)}`).join('\n')}\n${how}.`
-  return { text, note: () => noteTold($, fresh, role) }
+    : `✉ ${fresh.length} fils nouveaux pour « ${role} »${guard} :\n${fresh.map(one => `— ${line(one)}`).join('\n')}\n${reading}.`
+  return { text: how === 'opening' ? `${text} ${ENDING}` : text, note: () => noteTold($, fresh, role) }
 }
 
 // Ce que disent les rangements par un autre que le porteur (la personne sur sa page, un manager) : leur

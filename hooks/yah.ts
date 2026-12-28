@@ -1252,8 +1252,8 @@ export async function mailPause($: any): Promise<{ since: number; by: string } |
 
 // ---------- Les réglages de la personne ----------
 // Elle les choisit sur le site ; yah les applique lui-même (les couleurs arrivent par urgency), sauf restMinutes : les
-// minutes après lesquelles une session est dite au repos. yah injoignable, ou d'avant cette route (404) : la dernière
-// valeur lue reste.
+// minutes après lesquelles une session est dite au repos, et infoWakes : une info ouvre-t-elle un tour (fils.ts) ? absente,
+// non. yah injoignable, ou d'avant cette route (404) : la dernière valeur lue reste.
 
 function preferencesPath() {
   return `${dir()}/reglages.json`
@@ -1263,16 +1263,25 @@ async function pullPreferences($: any, held: Held, now: number) {
   const reply = await call($, 'GET', '/preferences', { held })
   Y.preferencesAt = now
   if (reply.status === 404) return
-  const restMinutes = reply.body?.rules?.restMinutes
-  if (reply.status !== 200 || !Number.isSafeInteger(restMinutes) || restMinutes < 1) {
+  const { restMinutes, infoWakes = false } = reply.body?.rules ?? {}
+  if (reply.status !== 200 || !Number.isSafeInteger(restMinutes) || restMinutes < 1 || typeof infoWakes !== 'boolean') {
     throw new Error(`GET /preferences : réponse inattendue (${reply.status}) : ${detailOf(reply)}`)
   }
-  await writeAtomic($, preferencesPath(), JSON.stringify({ source: source(), restMinutes }))
+  await writeAtomic($, preferencesPath(), JSON.stringify({ source: source(), restMinutes, infoWakes }))
+}
+
+async function readPreferences($: any): Promise<{ restMinutes?: unknown; infoWakes?: unknown }> {
+  const cache = Y.config ? await readJson($, preferencesPath()) : undefined
+  return cache?.source === source() ? cache : {}
 }
 
 export async function restMinutes($: any): Promise<number> {
-  const cache = Y.config ? await readJson($, preferencesPath()) : undefined
-  return cache?.source === source() && typeof cache.restMinutes === 'number' ? cache.restMinutes : REST_MINUTES
+  const kept = (await readPreferences($)).restMinutes
+  return typeof kept === 'number' ? kept : REST_MINUTES
+}
+
+export async function infoWakes($: any): Promise<boolean> {
+  return (await readPreferences($)).infoWakes === true
 }
 
 // ---------- Ce qui attend la personne ----------

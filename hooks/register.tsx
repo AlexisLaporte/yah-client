@@ -10,7 +10,7 @@ import { groupOf, loadIdentity } from './identity'
 import { LINE_HEAD, isLineTurn } from './fils'
 import { WAKE, defaultMaxOpen, threshold } from './wake'
 import { hasTools, refreshTools, startTools, toolCall } from './outils'
-import { NO_ANSWER, bandAct, commentThread, noteCompacted, noteStart, noteTurnEnd, shortNumber, takeReminder } from './vues'
+import { NO_ANSWER, bandAct, commentThread, noteCompacted, noteStart, noteTurnEnd, shortNumber, submitWithNews, takeQuietNews, takeReminder } from './vues'
 import { goPrompt } from './go'
 import { H, HISTORY_COMMAND, closeHistory, historyLines, moveHistory, openHistory, searchHistory, toggleExchange } from './historique'
 import { LOCAL } from './local'
@@ -1268,11 +1268,14 @@ export const register: Register = (on, options) => {
     }
     // Le rappel des tâches, s'il est dû, accompagne son message pour la session, sans changer ce qu'elle a tapé.
     const remind = isPerson && !S.isOneShot ? await takeReminder($).catch((err: any) => void $.ui.toast(`yah, rappel des tâches : ${err?.message ?? err}`)) : undefined
+    // De même ce qui est nouveau sans ouvrir de tour.
+    const news = isPerson && !S.isOneShot ? await takeQuietNews($).catch((err: any) => void $.ui.toast(`yah, infos : ${err?.message ?? err}`)) : undefined
+    const beside = [news, remind].filter(Boolean)
     // La demande est rattachée au tour de la personne en cours : celui qu'elle ouvre, ou celui
     // qui tourne quand elle l'a tapée (le message reçu en cours de tour) ; sa fin la ferme.
     if (isPerson && !S.isOneShot) await personSays($, String((e as any).text ?? ''), await read($, personTurn)).catch(err => $.ui.toast(`yah, tâches : ${err?.message ?? err}`))
     await refreshFiche($).catch(() => undefined)
-    return next(remind ? { ...e, context: [...((e as any).context ?? []), remind] } as any : e)
+    return next(beside.length ? { ...e, context: [...((e as any).context ?? []), ...beside] } as any : e)
   })
 
 
@@ -1523,7 +1526,7 @@ export const register: Register = (on, options) => {
   // /redemarrer : la session repart dans son onglet, avec sa conversation (restart.ts).
   on('command.run', { command: 'go' }, async ($, e) => {
     const text = goPrompt(e.args.trim())
-    $.clock.after(100, () => void $.prompt.submit({ text }).catch((err: any) => $.ui.toast(`/go : ${err?.message ?? err}`)))
+    $.clock.after(100, () => void submitWithNews($, text).catch((err: any) => $.ui.toast(`/go : ${err?.message ?? err}`)))
     return { text: 'La session reprend ses tâches.', isTextDisplayOnly: true }
   })
   on('command.run', { command: 'redemarrer' }, async ($, e) => ({ text: await restart($, e.args.trim()), isTextDisplayOnly: true }))

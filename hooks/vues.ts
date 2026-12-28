@@ -171,7 +171,7 @@ async function afterGesture($: any, one: BandGesture, after: Header | void) {
   const upTo = after?.last?.id ?? one.id
   await noteAnnounced($, { [String(one.id)]: upTo })
   await yahThreadRead($, one.id, upTo).catch((err: any) => logOnce($, `yah : ${err?.message ?? err}`))
-  $.clock.after(100, () => void $.prompt.submit({ text: `La personne a répondu depuis le bandeau :\n- n° ${one.id} « ${one.subject} » : ${one.said}` })
+  $.clock.after(100, () => void submitWithNews($, `La personne a répondu depuis le bandeau :\n- n° ${one.id} « ${one.subject} » : ${one.said}`)
     .catch((err: any) => $.ui.toast(`Réponse non transmise à la session (elle est dans yah) : ${err?.message ?? err}`)))
 }
 
@@ -254,13 +254,14 @@ export async function commentThread($: any, id: number, text: string) {
   const said = task
     ? `La personne commente ta tâche n° ${id} « ${task.subject} » : ${text}`
     : `La personne commente ta demande n° ${id} « ${awaited!.subject} », portée par « ${awaited!.carrier ?? '?'} » : ${text}`
-  $.clock.after(100, () => void $.prompt.submit({ text: said })
+  $.clock.after(100, () => void submitWithNews($, said)
     .catch((err: any) => $.ui.toast(`Commentaire non transmis : ${err?.message ?? err}`)))
 }
 
 // ---------- La ligne et le rappel ----------
 // Rien n'entre en silence dans le contexte : une ligne, soumise comme un tour quand la session est au
-// repos, annonce les fils nouveaux ; une seule entre deux tours. Le rappel des tâches (« maintenant » et
+// repos, annonce les fils nouveaux ; une seule entre deux tours. Ceux qui n'en ouvrent pas (fils.ts, opensTurn)
+// attendent : la ligne suivante les compte, ou ils se joignent au tour que la personne ouvre. Le rappel des tâches (« maintenant » et
 // trois comptes) ne lance jamais de tour : dû après une ouverture, une reprise ou un résumé, il se joint
 // une fois au premier tour qui part pour une autre raison, un message de la personne ou cette ligne.
 
@@ -296,6 +297,20 @@ export async function takeReminder($: any): Promise<string | undefined> {
   const now = views.now.map((one, i) => `${i + 1}. ${one.starred ? '★ ' : ''}${isToRead(one, S.role!) ? 'à lire : ' : ''}n° ${one.id}${one.priority ? ` (${one.priority})` : ''} ${oneLine(one.subject, SUBJECT_MAX)}`)
   return `Rappel de tes tâches (« ${S.role} »), pour mémoire :\nMaintenant :\n${now.join('\n')}\n`
     + `Nouvelles : ${views.news.length} · Plus tard : ${views.later.length} · J'attends : ${views.waiting.length} (outil task, action list).`
+}
+
+// Ce qui attendait un tour, pour celui qui s'ouvre : dit une fois ; undefined s'il n'y a rien, ou en pause.
+export async function takeQuietNews($: any): Promise<string | undefined> {
+  if (S.isOneShot || !S.isStarted || !S.role || (await mailPause($))) return undefined
+  const news = await newsLine($, 'joined')
+  await news?.note()
+  return news?.text
+}
+
+// Un tour que la personne ouvre par le mod (le bandeau, un commentaire, /go) : prompt.submit n'y passe pas par lui.
+export async function submitWithNews($: any, text: string) {
+  const news = await takeQuietNews($).catch((err: any) => void $.ui.toast(`yah, infos : ${err?.message ?? err}`))
+  return $.prompt.submit({ text: news ? `${text}\n\n${news}` : text })
 }
 
 // Au battement, la session au repos : la ligne des Nouvelles, avec le rappel s'il est dû. Rien en pause,
