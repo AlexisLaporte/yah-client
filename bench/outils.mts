@@ -234,7 +234,7 @@ try {
   await tasks.refreshTasks($)
   check('écran : la demande reçue est « à lire », à sa place, une seule fois', T[isPlaced ? 'mine' : 'news'].some((x: any) => x.id === rId && x.isToRead) && !T[isPlaced ? 'news' : 'mine'].some((x: any) => x.id === rId), { mine: T.mine, news: T.news })
   await outils.sendTool($, { action: 'read', id: rId })
-  const movedTo = await outils.taskTool($, { action: 'move', id: rId, queue: 'now', at: 1 })
+  const movedTo = await outils.taskTool($, { action: 'move', id: rId, at: 1 })
   await pull()
   list = await outils.taskTool($, { action: 'list' })
   check('task move : rangée en tête de Maintenant', new RegExp(`Maintenant \\(dans l'ordre, la première en cours\\) :\\n1\\. n° ${rId} `).test(list), { movedTo, list })
@@ -245,8 +245,53 @@ try {
   ctoViews = (await as(CTO, 'GET', `/actors/${encodeURIComponent(CTO)}/views`)).body
   check('l\'auteur voit la clôture en Nouvelles', ctoViews?.news?.some((x: any) => x.id === rId), ctoViews?.news?.map((x: any) => x.id))
 
+  // ---------- Une tâche à soi qui attend une demande, puis une question, par leur numéro ----------
+  {
+    const awaiting = async (title: string, first: number) => {
+      const id = num(await outils.taskTool($, { action: 'create', subject: title }))
+      await outils.taskTool($, { action: 'update', id, when: `n° ${first}` })
+      await pull(); await tasks.refreshTasks($)
+      check(`${title} : en plus tard, avec ce qu'elle attend`, T.later.some((x: any) => x.id === id && x.startsAfter === first) && !T.mine.some((x: any) => x.id === id), T.later)
+      return id
+    }
+    const isBack = async (title: string, id: number) => {
+      await pull(); await tasks.refreshTasks($)
+      const said = await fils.newsLine($)
+      check(`${title} : revenue en maintenant, annoncée`, T.mine.some((x: any) => x.id === id) && !!said?.text.includes(`n° ${id} « ${title} » : ce qu'elle attendait est clos, lis-le puis reprends`), { said, mine: T.mine })
+      check(`${title} : elle rouvrirait la session fermée`, threadsMod.wakeCause(ROLE, (await yah.threadHeaders($)).filter((x: any) => x.id === id))?.id === id)
+      await fils.noteAnnounced($, { [id]: (await yah.threadHeaders($)).find((x: any) => x.id === id).last.id })
+      check(`${title} : dite une seule fois`, !(await fils.newsLine($))?.text.includes(`n° ${id}`))
+      await outils.taskTool($, { action: 'update', id, status: 'completed', result: 'fait' })
+    }
+    const asked = num(await outils.sendTool($, { to: CTO, kind: 'demande', subject: 'Livrer la terre', message: 'Quand ?' }))
+    const first = await awaiting('Planter après la terre', asked)
+    const row = await thread(asked)
+    await as(CTO, 'POST', `/threads/${asked}/close`, { status: 'faite', result: 'Livrée.' }, { version: row.version })
+    await isBack('Planter après la terre', first)
+    const q = num(await outils.askTool($, { action: 'ask', subject: 'Quelle variété ?', text: 'Laquelle ?', options: ['Rouge', 'Blanche'] }))
+    const second = await awaiting('Planter la variété choisie', q)
+    await vues.fetchBandBodies($)
+    await vues.bandAct($, q, 'Rouge')
+    await isBack('Planter la variété choisie', second)
+    const freed = num(await outils.taskTool($, { action: 'create', subject: 'Reprise de soi-même', when: '2099-01-05', why: 'la salle ouvre ce jour-là' }))
+    await outils.taskTool($, { action: 'update', id: freed, when: 'NOW' })
+    await pull()
+    check('when NOW : la session ne s\'annonce pas son propre geste', !(await fils.newsLine($))?.text.includes(`n° ${freed}`) && (await thread(freed)).queue === 'now')
+    await outils.taskTool($, { action: 'update', id: freed, status: 'completed', result: 'fait' })
+  }
+
+  // ---------- Une session sans rôle : sa liste du poste, avec les mêmes paramètres ----------
+  S.role = undefined
+  await outils.taskTool($, { action: 'create', subject: 'Arroser', when: 'NOW' })
+  await outils.taskTool($, { action: 'create', subject: 'Tailler' })
+  check('sans rôle : une place se change par at', /#2 : maintenant, 1/.test(await outils.taskTool($, { action: 'move', id: 2, at: 1 })))
+  for (const when of ['n° 12', '2099-01-05']) check(`sans rôle : when ${when} refusé, rien n'est tu`, /seulement NOW/.test(await refusal(() => outils.taskTool($, { action: 'create', subject: 'x', when }))))
+  check('sans rôle : why refusé', /rôle/.test(await refusal(() => outils.taskTool($, { action: 'create', subject: 'x', why: 'y' }))))
+  check('sans rôle : la liste', /#2 \[en cours\] Tailler[\s\S]*#1 \[maintenant, 2\] Arroser/.test(await outils.taskTool($, { action: 'list' })), await outils.taskTool($, { action: 'list' }))
+  S.role = ROLE
+
   // ---------- Une tâche à soi, abandonnée, puis l'archive ----------
-  const cId = num(await outils.taskTool($, { action: 'create', subject: 'Écrire le banc réel', queue: 'later', waiting_for: 'la réponse de ops sur le banc' }))
+  const cId = num(await outils.taskTool($, { action: 'create', subject: 'Écrire le banc réel', when: '2099-01-05', why: 'la salle ouvre ce jour-là' }))
   await pull()
   list = await outils.taskTool($, { action: 'list' })
   check('task create : une tâche à soi, en Plus tard', new RegExp(`Plus tard :\\n1\\. n° ${cId} `).test(list), list)

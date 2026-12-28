@@ -629,25 +629,30 @@ function lineWith($: any, e: any, id: string, line: unknown, end: unknown) {
   )
 }
 
-// Une demande de la liste ; découpée, son avancement la suit : « 1 sur 3 ».
-function taskLine($: any, e: any, id: string, task: Task, line: unknown) {
+// Le numéro de ce qu'une demande attend : une étape, une autre demande, une question à la personne ; vide si rien.
+function awaitedNumber(startsAfter: number | null | undefined): string {
+  return startsAfter ? ` · attend ${shortNumber(startsAfter)}` : ''
+}
+
+// Une demande de la liste ; découpée, son avancement la suit : « 1 sur 3 ». end : ce qui reste lisible à droite.
+function taskLine($: any, e: any, id: string, task: Task, line: unknown, end = '') {
   const { Text } = $.ui.resolve(e)
-  return task.steps ? lineWith($, e, id, line, `  ${progressText(task.steps)}`) : <Text key={id} wrap="truncate-end">{line}</Text>
+  const kept = `${task.steps ? `  ${progressText(task.steps)}` : ''}${end}`
+  return kept ? lineWith($, e, id, line, kept) : <Text key={id} wrap="truncate-end">{line}</Text>
 }
 
 // Sous une demande, dans la liste dépliée : l'ensemble dont elle est une étape, ou ses étapes, une ligne chacune, avec
 // leur porteur.
 function stepLines($: any, e: any, id: string, task: Task) {
   const { Text } = $.ui.resolve(e)
-  const after = (startsAfter: number | null | undefined) => startsAfter ? ` · attend ${shortNumber(startsAfter)}` : ''
   if (task.partOf) {
-    return [lineWith($, e, `${id}:whole`, <Text dimColor>    étape de : {clip(task.partOf.subject, 150)}</Text>, ` (${task.partOf.assignee})${after(task.startsAfter)}`)]
+    return [lineWith($, e, `${id}:whole`, <Text dimColor>    étape de : {clip(task.partOf.subject, 150)}</Text>, ` (${task.partOf.assignee})${awaitedNumber(task.startsAfter)}`)]
   }
   const steps = task.steps ?? []
   return [
     ...steps.slice(0, STEPS_SHOWN).map(step => lineWith($, e, `${id}:step:${step.id}`,
       <Text><Text color={step.status === 'faite' ? 'success' : undefined} dimColor={step.status !== 'faite'}>    {stepMark(step)} </Text>{numberOf($, e, step.id)} <Text dimColor={isClosedStep(step)}>{clip(step.subject, 150)}</Text></Text>,
-      ` · ${step.assignee}${after(step.startsAfter)}`)),
+      ` · ${step.assignee}${awaitedNumber(step.startsAfter)}`)),
     ...(steps.length > STEPS_SHOWN ? [<Text key={`${id}:steps:more`} dimColor>    +{steps.length - STEPS_SHOWN}</Text>] : []),
   ]
 }
@@ -666,7 +671,7 @@ function unfoldedLines($: any, e: any, today: string) {
           <Text dimColor>{part.kind === 'mine' ? (one.id === currentTask()?.id ? '◐ ' : '○ ') : '  '}</Text>{numberOf($, e, one.id)} {taskMarks($, e, one, today)}<Text dimColor>{clip(one.subject, 150)}</Text>
           {part.kind === 'awaited' && one.carrier ? <Text dimColor> · chez {one.carrier}</Text> : null}
           {part.kind === 'later' && one.waitingFor ? <Text dimColor> · attend : {one.waitingFor}</Text> : null}
-        </Text>),
+        </Text>, one.partOf ? '' : awaitedNumber(one.startsAfter)),
         ...stepLines($, e, `unfold:${part.kind}:${one.id}`, one),
       ]),
       list.length > LOCAL.tasksUnfolded && <Text key={`unfold:${part.kind}:more`} dimColor>  +{list.length - LOCAL.tasksUnfolded}</Text>,
@@ -801,7 +806,9 @@ function taskState(kind: TaskKind, task: Task) {
   if (kind === 'mine') return task.isToRead ? 'À lire' : currentTask()?.id === task.id ? 'En cours' : 'À faire'
   if (kind === 'news') return `Nouvelle, de « ${task.by} »`
   if (kind === 'later') {
-    const back = task.returnsOn ? `revient seule en maintenant le ${shortDay(task.returnsOn)}` : 'attend qu\'on la passe en maintenant'
+    const awaited = task.startsAfter ? `revient seule quand ${shortNumber(task.startsAfter)} est close` : ''
+    const dated = task.returnsOn ? `revient seule en maintenant le ${shortDay(task.returnsOn)}` : ''
+    const back = [awaited, dated].filter(Boolean).join(', ou ') || 'attend qu\'on la passe en maintenant'
     return `Plus tard : ${back}${task.waitingFor ? ` · attend : ${task.waitingFor}` : ''}`
   }
   return `Portée par « ${task.carrier ?? '?'} »${task.owner ? `, pour ${task.owner}` : ''}`

@@ -22,7 +22,7 @@ let declare: ((tools: Tools) => Promise<void>) | undefined
 let isRefreshing = false
 
 // Les paramètres de task qu'une session sans rôle n'a pas : sa liste reste sur le poste.
-const ROLELESS_DENIED = ['assignee', 'blocking', 'reminders', 'role', 'since', 'until', 'q', 'before']
+const ROLELESS_DENIED = ['assignee', 'blocking', 'starred', 'part_of', 'why', 'role', 'since', 'until', 'q', 'before']
 
 const CONFIRMED_SAID = 'confirmed : la personne seule confirme, quand yah lui pose la question ; ne le donne pas.'
 const REFUSED_SAID = 'La personne a refusé : rien n\'est écrit.'

@@ -109,6 +109,14 @@ async function sorted($: any, fresh: Header[], role: string, isAsking: boolean):
   return { opening: fresh.filter(one => isOpening(one) === true), quiet: fresh.filter(one => isOpening(one) === false) }
 }
 
+// Un mot de yah sur une demande qui avance seule : une étape démarre, un ensemble avance, ou ce qu'une demande à part
+// attendait (une autre demande, une question à la personne) est clos.
+function stepsNoteText(one: Header, subject: string): string {
+  if (one.partOf) return `n° ${one.id}, étape « ${subject} » : à toi maintenant`
+  if (one.steps?.length) return `n° ${one.id}, étapes de « ${subject} » : ${closedText(one.steps)}`
+  return `n° ${one.id} « ${subject} » : ce qu'elle attendait est clos, lis-le puis reprends`
+}
+
 // Ce qui se dit d'un fil dans la ligne : sa sorte, qui l'a fait bouger, et son sujet. arranged : ce qu'un
 // autre que le porteur a changé, quand son dernier mouvement est un rangement (relu chez yah, newsLine).
 // Le dernier mouvement vient du rôle lui-même : seul le nombre de messages non lus est connu, pas leurs auteurs.
@@ -125,7 +133,7 @@ export function lineOf(one: Header, role: string, arranged?: string) {
   }
   const isOpening = !last || last.id === one.id
   if (isOpening) return `n° ${one.id}, ${kind} de ${by(one.author)} : « ${subject} »`
-  if (isStepsNote(one)) return one.partOf ? `n° ${one.id}, étape « ${subject} » : à toi maintenant` : `n° ${one.id}, étapes de « ${subject} » : ${closedText(one.steps ?? [])}`
+  if (isStepsNote(one)) return stepsNoteText(one, subject)
   if (isRecall(one)) return `rappel : n° ${one.id} « ${subject} », ${one.owner ? `à reprendre avec ${oneLine(one.owner, NAME_MAX)}` : 'à faire maintenant'}`
   if ((last.kind === 'faite' || last.kind === 'abandonnee') && one.author && key(one.author) === key(role)) {
     return `n° ${one.id}, ta demande « ${subject} » : ${last.kind === 'faite' ? 'faite' : 'abandonnée'} par ${by(last.author)}`

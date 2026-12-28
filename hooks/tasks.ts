@@ -241,27 +241,23 @@ export function applyTool(list: TaskList, e: any, now: number, by = 'toi'): { re
     if (PERSON_HAS_IT.includes(task.status)) throw new Error(`#${task.id} attend la personne : outil ${ASK_TOOL}.`)
     return task
   }
-  const queueOf = (): Queue | undefined => {
-    if (e.queue === undefined) return undefined
-    if (!(QUEUES as string[]).includes(String(e.queue))) throw new Error('queue : now ou later.')
-    return e.queue as Queue
-  }
-  if (e.status === 'in_progress') throw new Error('in_progress n\'existe plus : la tâche en cours est la première de now (action move, queue now, at 1).')
+  // Rien ne ramènerait ici une tâche reportée : yah seul sait quand ce qu'elle attend est clos.
+  if (e.when !== undefined && String(e.when).trim().toUpperCase() !== 'NOW') throw new Error('when : sans rôle, seulement NOW ; un numéro ou une date demandent un rôle (/role <nom>).')
+  if (e.status === 'in_progress') throw new Error('in_progress n\'existe plus : la tâche en cours est la première de maintenant (action move, at 1).')
   if (action === 'create') {
     if (!e.subject) throw new Error('Il faut subject : la tâche en une ligne, à l\'impératif.')
-    if (e.status !== undefined) throw new Error('create : sans status ; elle est à faire, au bout de now, ou dans la file queue.')
+    if (e.status !== undefined) throw new Error('create : sans status ; elle est à faire, au bout de maintenant.')
     const task: Task = { id: list.next++, subject: String(e.subject), description: e.description ? String(e.description) : undefined,
       status: 'pending', by, createdAt: now, updatedAt: now }
     markFields(e, task)
     list.tasks.push(task)
-    const queue = queueOf()
-    if (task.owner && (queue || e.at !== undefined)) throw new Error('owner : une tâche portée par une personne n\'est dans aucune file ; sans queue ni at.')
-    if (!task.owner) place(list, task.id, queue ?? 'now', e.at === undefined ? undefined : Number(e.at))
-    return { result: `Tâche #${task.id} créée${task.owner ? `, portée par ${task.owner}` : ` en ${QUEUE_NAME[queue ?? 'now']}`}.`, isChanged: true }
+    if (task.owner && e.at !== undefined) throw new Error('owner : une tâche portée par une personne n\'est dans aucune file ; sans at.')
+    if (!task.owner) place(list, task.id, 'now', e.at === undefined ? undefined : Number(e.at))
+    return { result: `Tâche #${task.id} créée${task.owner ? `, portée par ${task.owner}` : ` en ${QUEUE_NAME.now}`}.`, isChanged: true }
   }
   if (action === 'update') {
     const task = find()
-    if (e.queue !== undefined || e.at !== undefined) throw new Error('update : pour changer de file ou de place, action move.')
+    if (e.at !== undefined) throw new Error('update : pour changer de place, action move.')
     if (e.status !== undefined) {
       const status = String(e.status)
       if (!['pending', 'completed', 'dropped'].includes(status)) throw new Error('status : pending, completed ou dropped.')
@@ -271,13 +267,14 @@ export function applyTool(list: TaskList, e: any, now: number, by = 'toi'): { re
     if (e.description) task.description = String(e.description)
     if (e.result) task.result = String(e.result)
     markFields(e, task)
+    if (e.when !== undefined && list.later.includes(task.id)) place(list, task.id, 'now')
     task.updatedAt = now
     return { result: `Tâche #${task.id} : ${TASK_STATE[task.status]}.`, isChanged: true }
   }
   if (action === 'move') {
     const task = find()
-    const queue = queueOf()
-    if (!queue) throw new Error('move : queue (now ou later), et at pour une place (1 : en tête ; absent : au bout).')
+    const queue = QUEUES.find(one => list[one].includes(task.id))
+    if (!queue) throw new Error(`move : #${task.id} n'est dans aucune file.`)
     place(list, task.id, queue, e.at === undefined ? undefined : Number(e.at))
     task.updatedAt = now
     return { result: `Tâche #${task.id} : ${QUEUE_NAME[queue]}, ${list[queue].indexOf(task.id) + 1}${queue === 'now' && list.now[0] === task.id ? ' (en cours)' : ''}.`, isChanged: true }
