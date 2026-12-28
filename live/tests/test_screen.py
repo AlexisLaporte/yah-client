@@ -56,6 +56,24 @@ def test_secret_split_by_the_edge(before):
     assert not re.search(r"a1B2", out) and out.replace("\n", "").endswith(" •••" if before == 39 else " fin")
 
 
+# De fausses clés, montées ici : aucune n'est écrite d'un trait.
+FORMS = [head + "a1B2" * 9 for head in ("whsec_", "npm_", "GOCSPX-", "ya29.", "re_a1B2a1B2_")] + ["SG." + "a1B2" * 5 + "." + "a1B2" * 9]
+
+
+@pytest.mark.parametrize("key", FORMS)
+def test_key_alone_or_split_by_the_edge(key):
+    assert plain(shown([key], 80)) == "•" * len(key)
+    for before in range(40):
+        whole = "." * before + " " + key + " fin"
+        out = plain(shown([whole[i:i + 40] for i in range(0, len(whole), 40)]))
+        assert "a1B2" not in out, before
+
+
+@pytest.mark.parametrize("text", ["re_lire_le_fichier_de_configuration", "npm_config", "SG.fr", "le re_calcul_des_totaux"])
+def test_short_or_plain_words_stay(text):
+    assert plain(shown([text], 80)) == text
+
+
 def test_secret_after_a_full_line():
     assert "a1B2" not in plain(shown(["x" * 40, KEY]))  # recollé, il n'aurait plus de début de mot
 
@@ -92,7 +110,7 @@ def test_secret_wrapped_by_a_program():
 
 
 @pytest.mark.parametrize("cols", [500, 499])  # lignes pleines, ou coupées par un programme
-@pytest.mark.parametrize("piece", ["secret_", "token-", "://a:", "://:", "eyJaaaaaaaa-", "-----BEGIN ", "api_key", "password ", "bearer ", "token=aaaaaaaa ", " ", "a"])
+@pytest.mark.parametrize("piece", ["secret_", "token-", "://a:", "://:", "eyJaaaaaaaa-", "-----BEGIN ", "api_key", "password ", "bearer ", "token=aaaaaaaa ", " ", "a", "re_aaaaaaaa_", "SG.", "SG.aaaaaaaaaaaaaaaa.", "ya29."])
 def test_time_follows_the_size_alone(piece, cols):
     whole = (piece * (100_000 // len(piece) + 1))[:cols * 200]
     lines = [whole[i:i + cols] for i in range(0, len(whole), cols)]
