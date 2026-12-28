@@ -1,5 +1,6 @@
 import { archivedNamed, titleOf } from './cards'
 import { WATCHED_FILE } from './copies'
+import { LOCAL } from './local'
 import { readReleve } from './store'
 import { twinLabel, twinOf } from './twins'
 import { L, S } from './state'
@@ -32,6 +33,7 @@ export async function showStatus($: any) {
   // Prime sur toute autre alerte : sans prompt.context, la session ne sait rien de son rôle.
   if (S.contextCut) next.warn = `cette session ne reçoit ni sa fiche ni l'annuaire : sur le profil ${S.claudeProfile ?? S.profile}, cc-plugin-sec-default bloque les consignes du mod`
   if (S.memoryWarn) next.memory = S.memoryWarn
+  if (LOCAL.warn) next.local = LOCAL.warn
   // La pause que la personne a posée : aucune ligne ne devient un tour.
   const pause = await mailPause($)
   if (pause) next.mail = `courrier en pause depuis ${hhmm(pause.since)}`
@@ -68,6 +70,7 @@ export function statusRow($: any, e: any) {
   if (L.status.warn) items.push(<Text key="warn" color="warning">⚠ {L.status.warn}</Text>)
   if (L.status.mail) items.push(<Text key="mail" color="warning">✉ {L.status.mail}</Text>)
   if (L.status.memory) items.push(<Text key="memory" color="warning">⚠ {L.status.memory}</Text>)
+  if (L.status.local) items.push(<Text key="local" color="warning">⚠ {L.status.local}</Text>)
   if (L.status.mod) items.push(<Text key="mod" color="warning">⬆ {L.status.mod}</Text>)
   if (!items.length) return null
   return (

@@ -75,6 +75,10 @@ def test_dossiers(tmp_path):
     run("dossiers.mts", tmp_path)
 
 
+def test_reglages(tmp_path):
+    run("reglages.mts", tmp_path)
+
+
 def test_rappel(tmp_path):
     run("rappel.mts", tmp_path)
 

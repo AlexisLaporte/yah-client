@@ -1,3 +1,4 @@
+import { readLocalSettings } from './local'
 import { measureMemory } from './memory'
 import { refreshDirectory } from './directory'
 import { adoptSession, nameAfterRole, renameWhenFree, retryForkRole, syncGroup } from './identity'
@@ -81,6 +82,8 @@ async function tickSteps($: any) {
     directoryAt = now
     await refreshDirectory($)
   }
+  await step($, 'readLocalSettings')
+  await readLocalSettings($)
   await step($, 'measureMemory')
   if (now - memoryAt > MEMORY_MS) {
     memoryAt = now

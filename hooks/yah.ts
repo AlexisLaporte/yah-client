@@ -56,6 +56,10 @@ const PUBLISH_GAP_MS = 10_000
 // numéro plus grand passerait inaperçue ; une relecture complète, de loin en loin, la rattrape.
 const FULL_MS = 10 * 60_000
 const RETRY_MS = 30_000
+// Les réglages de la personne changent rarement.
+const PREFERENCES_MS = 5 * 60_000
+// La valeur de départ de yah, tant qu'aucune n'a été lue.
+const REST_MINUTES = 10
 const LEASE_RENEW_MS = 10_000
 const LEASE_STALE_MS = 30_000
 const LOCK_STALE_MS = 90_000
@@ -156,6 +160,7 @@ const Y = {
   isCycling: false,
   retryAt: 0,
   pulledAt: 0,
+  preferencesAt: 0,
   published: { sig: '', at: 0 },
   trouble: '',
   troubleSince: 0,
@@ -622,6 +627,7 @@ async function leaderCycle($: any, now: number) {
       [isPull, () => pullThreads($, held, now)],
       [isPull, () => pullReleve($, held, now)],
       [isPull, () => pullReservations($, held)],
+      [isPull && now - Y.preferencesAt >= PREFERENCES_MS, () => pullPreferences($, held, now)],
     ]
     const failures: unknown[] = []
     for (const [isDue, step] of steps) {
@@ -1242,6 +1248,31 @@ export async function mailDelivery($: any): Promise<{ paused: { since: number; b
 
 export async function mailPause($: any): Promise<{ since: number; by: string } | undefined> {
   return (await mailDelivery($))?.paused ?? undefined
+}
+
+// ---------- Les réglages de la personne ----------
+// Elle les choisit sur le site ; yah les applique lui-même (les couleurs arrivent par urgency), sauf restMinutes : les
+// minutes après lesquelles une session est dite au repos. yah injoignable, ou d'avant cette route (404) : la dernière
+// valeur lue reste.
+
+function preferencesPath() {
+  return `${dir()}/reglages.json`
+}
+
+async function pullPreferences($: any, held: Held, now: number) {
+  const reply = await call($, 'GET', '/preferences', { held })
+  Y.preferencesAt = now
+  if (reply.status === 404) return
+  const restMinutes = reply.body?.rules?.restMinutes
+  if (reply.status !== 200 || !Number.isSafeInteger(restMinutes) || restMinutes < 1) {
+    throw new Error(`GET /preferences : réponse inattendue (${reply.status}) : ${detailOf(reply)}`)
+  }
+  await writeAtomic($, preferencesPath(), JSON.stringify({ source: source(), restMinutes }))
+}
+
+export async function restMinutes($: any): Promise<number> {
+  const cache = Y.config ? await readJson($, preferencesPath()) : undefined
+  return cache?.source === source() && typeof cache.restMinutes === 'number' ? cache.restMinutes : REST_MINUTES
 }
 
 // ---------- Ce qui attend la personne ----------

@@ -1,3 +1,4 @@
+import { LOCAL } from './local'
 import { S } from './state'
 import { exec } from './util'
 
@@ -5,13 +6,7 @@ import { exec } from './util'
 // La mémoire automatique de Claude Code (projects/<dossier>/memory/) : son index,
 // MEMORY.md, est relu à chaque session ; un fichier de mémoire se lit en entier
 // à chaque ouverture. Trop lourds, ils coûtent à chaque tour : la ligne sous
-// l'invite le signale, /role ▸ mémoire montre le détail.
-
-// L'index : une ligne courte par mémoire ; au-delà, il est devenu un contenu.
-const INDEX_MAX_CHARS = 8000
-const INDEX_MAX_LINES = 120
-// Un fichier de mémoire au-delà : un journal, à scinder ou dégraisser (skill yah:memory).
-const FILE_MAX_BYTES = 10 * 1024
+// l'invite le signale, /role ▸ mémoire montre le détail. Les seuils sont ceux du poste (local.ts).
 
 export type MemoryFile = { name: string; path: string; size: number }
 export type Finding = { level: 'error' | 'warn'; category: string; file: string; message: string }
@@ -47,11 +42,11 @@ export async function measureMemory($: any) {
   if (dir && (await $.fs.exists(`${dir}/MEMORY.md`))) {
     const index: string = await $.fs.read(`${dir}/MEMORY.md`)
     const lines = index.split('\n').length
-    if (index.length > INDEX_MAX_CHARS || lines > INDEX_MAX_LINES) {
+    if (index.length > LOCAL.memoryIndexChars || lines > LOCAL.memoryIndexLines) {
       problems.push(`index ${Math.round(index.length / 1000)} k car., ${lines} lignes`)
     }
-    const heavy = (await filesOf($, dir)).filter(one => one.name !== 'MEMORY.md' && one.size > FILE_MAX_BYTES).length
-    if (heavy) problems.push(`${heavy} fichier(s) de plus de 10 Ko`)
+    const heavy = (await filesOf($, dir)).filter(one => one.name !== 'MEMORY.md' && one.size > LOCAL.memoryFileKb * 1024).length
+    if (heavy) problems.push(`${heavy} fichier(s) de plus de ${LOCAL.memoryFileKb} Ko`)
   }
   const next = problems.length ? `mémoire lourde : ${problems.join(', ')} (/role ▸ mémoire)` : undefined
   if (next === S.memoryWarn) return

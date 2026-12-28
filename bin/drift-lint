@@ -39,8 +39,6 @@ from pathlib import Path
 
 # ─────────────────────────────── seuils ───────────────────────────────
 CLAUDE_MD_MAX_LINES = 200      # au-delà, extraire vers docs/
-INDEX_MAX_BYTES = 8000         # un index de mémoire est relu à CHAQUE session (même seuil que l'alerte du mod)
-MEMORY_MAX_BYTES = 10000       # au-delà, c'est un journal : payé entier à l'ouverture
 STALE_DAYS = 120               # doc versionnée : ancienneté avant alerte
 FROZEN_DAYS = 60               # mémoire `project` « ouverte » mais immobile
 
@@ -52,6 +50,14 @@ MD_LINK = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
 # (/opt, /srv…) désignent souvent des machines distantes, et les tester
 # localement produisait 41 % de faux positifs.
 CLIENT_JSON = Path.home() / ".config" / "yah" / "client.json"
+# Les seuils de la mémoire sont ceux du poste, les mêmes que l'alerte du mod (hooks/local.ts, LIMITS) :
+# valeur de départ, minimum, maximum.
+LOCAL_JSON = CLIENT_JSON.with_name("local.json")
+SETTINGS = {
+    "memoryIndexChars": (8000, 500, 200_000),  # un index est relu à CHAQUE session
+    "memoryIndexLines": (120, 10, 5000),
+    "memoryFileKb": (10, 1, 1000),             # au-delà, c'est un journal : payé entier à l'ouverture
+}
 ISSUE = re.compile(r"\b([\w.-]+/[\w.-]+)#(\d+)\b")
 INDEX_ENTRY = re.compile(r"^- \[([^\]]+)\]\(([^)]+)\)(?: — (.*))?$")
 OPEN_MARKER = re.compile(r"\bPENDING\b|\bTODO\b|\*\*Reste\b|\bReste à faire\b|\bà faire\b", re.I)
@@ -247,13 +253,34 @@ def _check_frontmatter(silo: Silo) -> list[Finding]:
     return out
 
 
+def local_settings() -> tuple[dict[str, int], list[Finding]]:
+    """Les seuils de local.json, et ce qui n'y va pas : un champ absent ou refusé prend sa valeur de départ."""
+    values, wrong = {name: first for name, (first, _, _) in SETTINGS.items()}, []
+    try:
+        raw = json.loads(LOCAL_JSON.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return values, []
+    except (OSError, ValueError):
+        raw = None
+    if not isinstance(raw, dict):
+        return values, [Finding("warn", "réglage", LOCAL_JSON.name, "illisible, réglages de départ gardés")]
+    for name, (first, low, high) in SETTINGS.items():
+        value = raw.get(name, first)
+        if type(value) is int and low <= value <= high:
+            values[name] = value
+        else:
+            wrong.append(Finding("warn", "réglage", LOCAL_JSON.name, f"{name} : un entier de {low} à {high} attendu, {first} gardé"))
+    return values, wrong
+
+
 def _check_index(silo: Silo) -> list[Finding]:
-    out, linked = [], set()
-    size = len(silo.index.encode())
-    if size > INDEX_MAX_BYTES:
+    settings, out = local_settings()
+    linked: set[str] = set()
+    size, lines = len(silo.index), silo.index.count("\n") + 1
+    if size > settings["memoryIndexChars"] or lines > settings["memoryIndexLines"]:
         out.append(Finding("warn", "index", "MEMORY.md",
-                           f"{size} octets (~{size // 4} tokens) relus à chaque session, "
-                           f"seuil {INDEX_MAX_BYTES}"))
+                           f"{size} caractères (~{size // 4} tokens), {lines} lignes, relus à chaque session ; "
+                           f"seuils {settings['memoryIndexChars']} et {settings['memoryIndexLines']}"))
     if not re.search(r"^## ", silo.index, re.M) and len(silo.memories) > 25:
         out.append(Finding("warn", "index", "MEMORY.md",
                            f"{len(silo.memories)} entrées sans aucune section"))
@@ -307,9 +334,9 @@ def _check_dead_paths(silo: Silo) -> list[Finding]:
 
 
 def _check_volume(silo: Silo) -> list[Finding]:
-    out = []
+    out, most = [], local_settings()[0]["memoryFileKb"] * 1024
     for fn, mem in sorted(silo.memories.items(), key=lambda kv: -kv[1].size):
-        if mem.size > MEMORY_MAX_BYTES:
+        if mem.size > most:
             detail = f"{mem.sections} sections" if mem.sections else "aucune section"
             out.append(Finding("warn", "volume", fn,
                                f"{mem.size} octets (~{mem.size // 4} tokens à l'ouverture), {detail}"))

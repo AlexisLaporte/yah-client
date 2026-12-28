@@ -13,12 +13,13 @@ import { hasTools, refreshTools, startTools, toolCall } from './outils'
 import { NO_ANSWER, bandAct, commentThread, noteCompacted, noteStart, noteTurnEnd, shortNumber, takeReminder } from './vues'
 import { goPrompt } from './go'
 import { H, HISTORY_COMMAND, closeHistory, historyLines, moveHistory, openHistory, searchHistory, toggleExchange } from './historique'
+import { LOCAL } from './local'
 import { closeEntry, machineName, noteTurnStart, writeEntry } from './registry'
 import { chooseRole, currentRoleText, ficheText, refreshFiche, rolesText } from './roles'
 import { G, S, T, type Task } from './state'
 import { signWatched, statusRow, showStatus } from './status'
 import { isClosedStep, progressText, stepMark } from './steps'
-import { MINE_SHOWN, commentTask, currentTask, personSays, rereadDone, signalWaiting, turnEnds, turnTakes } from './tasks'
+import { commentTask, currentTask, personSays, rereadDone, signalWaiting, turnEnds, turnTakes } from './tasks'
 import { tick } from './tick'
 import { checkMemory, memoryDir, memoryReport, type MemoryReport } from './memory'
 import { restart } from './restart'
@@ -47,8 +48,7 @@ const PANE_OPEN = {
 const UNFOCUSED: Record<PaneId, string> = {
   band: 'Vue d\'ensemble ouverte sans le clavier : ctrl+x tab pour y aller.',
 }
-// La liste dépliée : au plus UNFOLDED_SHOWN titres par file, et STEPS_SHOWN étapes par demande, puis leur nombre.
-const UNFOLDED_SHOWN = 20
+// La liste dépliée : au plus LOCAL.tasksUnfolded titres par file, et STEPS_SHOWN étapes par demande, puis leur nombre.
 const STEPS_SHOWN = 8
 
 // Les touches du bandeau et de la vue sont quatre majuscules : Maj+A agrandit (ouvre ou ferme la
@@ -653,7 +653,7 @@ function stepLines($: any, e: any, id: string, task: Task) {
 }
 
 // La liste dépliée (Maj+T) : les quatre files, chacune sous son titre, une ligne par tâche (marques et
-// titre), UNFOLDED_SHOWN au plus par file ; une file vide n'est pas montrée.
+// titre), LOCAL.tasksUnfolded au plus par file ; une file vide n'est pas montrée.
 function unfoldedLines($: any, e: any, today: string) {
   const { Text } = $.ui.resolve(e)
   return TASK_PARTS.flatMap(part => {
@@ -661,14 +661,14 @@ function unfoldedLines($: any, e: any, today: string) {
     if (!list.length) return []
     return [
       <Text key={`unfold:${part.kind}`} bold>{part.title} ({list.length})</Text>,
-      ...list.slice(0, UNFOLDED_SHOWN).flatMap(one => [
+      ...list.slice(0, LOCAL.tasksUnfolded).flatMap(one => [
         taskLine($, e, `unfold:${part.kind}:${one.id}`, one, <Text>
           <Text dimColor>{part.kind === 'mine' ? (one.id === currentTask()?.id ? '◐ ' : '○ ') : '  '}</Text>{numberOf($, e, one.id)} {taskMarks($, e, one, today)}<Text dimColor>{clip(one.subject, 150)}</Text>
           {part.kind === 'awaited' && one.carrier ? <Text dimColor> · chez {one.carrier}</Text> : null}
         </Text>),
         ...stepLines($, e, `unfold:${part.kind}:${one.id}`, one),
       ]),
-      list.length > UNFOLDED_SHOWN && <Text key={`unfold:${part.kind}:more`} dimColor>  +{list.length - UNFOLDED_SHOWN}</Text>,
+      list.length > LOCAL.tasksUnfolded && <Text key={`unfold:${part.kind}:more`} dimColor>  +{list.length - LOCAL.tasksUnfolded}</Text>,
     ]
   })
 }
@@ -1430,12 +1430,12 @@ export const register: Register = (on, options) => {
     const text = task ? bandText(task) : undefined
     const now = await $.clock.now()
     const today = dayOf(now)
-    // Repliée : les MINE_SHOWN premières tâches en cours ; sans tâche en cours, celles de « plus tard »,
+    // Repliée : les LOCAL.tasksShown premières tâches en cours ; sans tâche en cours, celles de « plus tard »,
     // sous leur titre. Au-delà, leur nombre, et celles en rouge, pour qu'une urgente ne disparaisse pas
     // sous « +N » ; puis le nombre des autres files.
     const isLaterShown = !T.isUnfolded && !T.mine.length && T.later.length > 0
     const shown = isLaterShown ? T.later : T.mine
-    const hidden = T.isUnfolded ? [] : shown.slice(MINE_SHOWN)
+    const hidden = T.isUnfolded ? [] : shown.slice(LOCAL.tasksShown)
     const hiddenUrgent = hidden.filter(one => one.urgency === 'high').length
     const others = T.isUnfolded ? [] : [
       hidden.length ? `+${hidden.length} ${isLaterShown ? 'plus tard' : 'maintenant'}` : '',
@@ -1449,7 +1449,7 @@ export const register: Register = (on, options) => {
         {T.isUnfolded && viewsLine($, e)}
         {idleLine($, e)}
         {isLaterShown && <Text dimColor>Rien en cours · plus tard ({T.later.length})</Text>}
-        {T.isUnfolded ? (H.isShown ? historyLines($, e, now) : unfoldedLines($, e, today)) : shown.slice(0, MINE_SHOWN).map(one => (
+        {T.isUnfolded ? (H.isShown ? historyLines($, e, now) : unfoldedLines($, e, today)) : shown.slice(0, LOCAL.tasksShown).map(one => (
           taskLine($, e, `folded:${one.id}`, one, <Text><Text dimColor>{isLaterShown ? ' ' : one.id === currentTask()?.id ? '◐' : '○'} </Text>{numberOf($, e, one.id)} {taskMarks($, e, one, today)}<Text dimColor>{clip(one.subject, 150)}</Text></Text>)
         ))}
         {T.isUnfolded && unfoldedHelp($, e)}

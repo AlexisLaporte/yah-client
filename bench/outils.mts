@@ -558,6 +558,10 @@ if (fs.existsSync(M + '/copies.ts')) {
   const all = await as(ROLE, 'GET', '/sessions')
   const mine = (all.body?.machines ?? []).flatMap((m: any) => m.sessions ?? []).find((s: any) => s.sid === S.sid)
   check('sessions : yah tient la session publiée', !!mine, { listed: listed.status, all: all.status })
+  const kept = base + '/yah/reglages.json'
+  for (let i = 0; i < 50 && !fs.existsSync(kept); i++) await sleep(100)
+  const asRead = await as(ROLE, 'GET', '/preferences')
+  check('réglages de la personne : lus de yah', fs.existsSync(kept) && JSON.parse(fs.readFileSync(kept, 'utf8')).restMinutes === asRead.body?.rules?.restMinutes, asRead)
 }
 check('autonome : aucun en-tête Cloudflare Access n\'est parti', accessHeaders === 0, accessHeaders)
 check('autonome : le dossier des projets est celui de client.json', yah.workspaceRoot() === projects)

@@ -3,14 +3,13 @@
 // yah la calcule (urgency de chaque en-tête, yah/agenda.py) et le mod la montre telle quelle, sans la
 // recalculer : la règle vit dans yah seul. La couleur n'est
 // jamais seule à le dire : la priorité, « bloque », l'échéance et le jour où elle revient sont écrits.
-// Une session au repos depuis 10 minutes au moins, dont la tâche en cours n'est pas close, le dit, avec
+// Une session au repos depuis restMinutes au moins (réglé par la personne dans yah), dont la tâche en cours n'est pas close, le dit, avec
 // ceux qu'elle attend. Rien quand son rôle a une demande ouverte à la personne : le bandeau la montre.
 
 export type Urgency = 'high' | 'medium' | 'low'
 type Marked = { priority?: string | null; due?: string | null; blocking?: boolean; starred?: boolean; isToRead?: boolean; reminders?: string[]; returnsOn?: string | null }
 
 const DAY_MS = 24 * 60 * 60 * 1000
-export const IDLE_MS = 10 * 60 * 1000
 
 // Les couleurs du thème du terminal ; le gris est dimColor.
 export const URGENCY_COLOR: Record<Urgency, string | undefined> = { high: 'error', medium: 'warning', low: undefined }
@@ -54,9 +53,9 @@ export function marksText(task: Marked, today: string): string {
   return [task.starred ? '★' : '', marks].filter(Boolean).join(' ')
 }
 
-// Les minutes de repos de la session, ou undefined : au moins 10 depuis idleSince, avec une tâche en cours ouverte.
-export function idleMinutes(now: number, idleSince: number | undefined, hasCurrent: boolean): number | undefined {
-  if (idleSince === undefined || !hasCurrent || now - idleSince < IDLE_MS) return undefined
+// Les minutes de repos de la session, ou undefined : au moins restMinutes depuis idleSince, avec une tâche en cours ouverte.
+export function idleMinutes(now: number, idleSince: number | undefined, hasCurrent: boolean, restMinutes: number): number | undefined {
+  if (idleSince === undefined || !hasCurrent || now - idleSince < restMinutes * 60_000) return undefined
   return Math.floor((now - idleSince) / 60000)
 }
 

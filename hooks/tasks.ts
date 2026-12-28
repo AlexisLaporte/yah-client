@@ -10,7 +10,7 @@ import { idleSince } from './registry'
 import { idleMinutes, idleText } from './urgency'
 import { forPerson } from './fils'
 import { awaitedNames, viewsOf } from './threads'
-import { threadHeaders } from './yah'
+import { restMinutes, threadHeaders } from './yah'
 
 // La réponse gardée pour le bandeau, qui la montre en entier ou réduite.
 const ANSWER_MAX = 6000
@@ -24,7 +24,6 @@ const CONTEXT_MAX = 4000
 // et l'écran qui en découle (les réponses à relire). Une session sans rôle n'a que cette liste : elle y
 // tient ses tâches, et ce qui attend la personne s'affiche au bandeau, où elle le ferme ou y répond.
 
-export const MINE_SHOWN = 5
 // Un message plus court (« ok », « go ») n'est pas une demande.
 const REQUEST_MIN = 20
 const TITLE_MAX = 120
@@ -194,7 +193,7 @@ export async function refreshTasks($: any) {
 // La session au repos (urgency.ts), sa tâche en cours encore ouverte : depuis quand, et qui son rôle attend ;
 // undefined : rien à dire, ou c'est la personne qu'il attend.
 async function idleLineText($: any): Promise<string | undefined> {
-  const minutes = idleMinutes(await $.clock.now(), idleSince(), !!currentTask())
+  const minutes = idleMinutes(await $.clock.now(), idleSince(), !!currentTask(), await restMinutes($))
   if (minutes === undefined) return undefined
   if (!S.role) return idleText(minutes, [], false)
   if ((await forPerson($)).some(one => one.kind === 'demande')) return undefined

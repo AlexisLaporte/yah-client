@@ -146,7 +146,7 @@ out = await show([later])
 check('neuve reportée par un manager : dans Plus tard seul', T.later.length === 1 && T.news.length === 0, T.news)
 // L'arrêt : au repos depuis 25 minutes.
 S.busy = false
-check('au repos : une demande lue le dit, une jamais lue non', urgency.idleMinutes(now, now - 25 * 60_000, true) === 25 && urgency.idleMinutes(now, now - 25 * 60_000, false) === undefined)
+check('au repos : une demande lue le dit, une jamais lue non', urgency.idleMinutes(now, now - 25 * 60_000, true, 10) === 25 && urgency.idleMinutes(now, now - 25 * 60_000, false, 10) === undefined)
 S.isStarted = true
 fs.writeFileSync(`${base}/sessions/${S.sid}.json`, JSON.stringify({ sid: S.sid, busy: false, busyAt: now - 41 * 60_000 - 5000, at: now, pid: S.pid }))
 await registry.writeEntry($)
@@ -163,6 +163,15 @@ const lines: [string, string | undefined, H[]][] = [
   ['une question à la personne : rien', undefined, [asks('ops'), asks('personne')]],
 ]
 for (const [label, wanted, threads] of lines) { const got = await idle(...threads); check(`au repos, ${label} : ${wanted ?? 'aucune ligne'}`, got?.said === wanted && (!got || (got.isNeutral && got.isInPane)), got ?? 'aucune ligne') }
+
+// Le nombre de tâches montrées : celui du poste (local.json).
+const { LOCAL } = await import(M + '/local')
+const many = Array.from({ length: 7 }, (_, i) => demand('moi', { subject: `Semis ${i + 1}` }, 'lue'))
+const counted = async () => { const got = await show(many); return [got.line, got.full].map(one => (one.match(/Semis/g) ?? []).length).join() + (/\+(\d+) maintenant/.exec(got.line)?.[1] ?? '') }
+check('repliée : cinq tâches au départ', (await counted()) === '5,72', await counted())
+Object.assign(LOCAL, { tasksShown: 2, tasksUnfolded: 6 })
+check('réglée à deux, et six dépliée', (await counted()) === '2,65', await counted())
+Object.assign(LOCAL, { tasksShown: 5, tasksUnfolded: 20 })
 
 // L'annonce d'arrivée et le rappel.
 putThreads([p1, readOne]); T.isUnfolded = false

@@ -1,3 +1,4 @@
+import { LIMITS, LOCAL_FILE } from './local'
 import { entries, isAlive, SID } from './registry'
 import { S } from './state'
 import type { Entry } from './state'
@@ -28,8 +29,7 @@ const OLD_MS = 10 * 60_000
 // aussi, et screenCopy. true, toutes les sessions, vaut pour live/ seul, qui masque les secrets : d'ici, rien ne
 // part. Un fichier à part : client.json refuse un champ inconnu, et les versions en service s'y
 // couperaient.
-const LOCAL_FILE = 'local.json'
-const LOCAL_FIELDS = ['screenCopy', 'talkCopy'] as const
+const LOCAL_FIELDS = ['screenCopy', 'talkCopy', ...Object.keys(LIMITS)]
 const LOCAL = { seen: '', allowed: [] as string[], uid: '' }
 
 // Ce que le poste permet de copier, d'après LOCAL_FILE. Absent, illisible, d'une autre forme, un fichier d'un autre
@@ -94,7 +94,7 @@ async function readLocal($: any, path: string): Promise<string[] | undefined> {
     await logOnce($, `copie de la conversation coupée : ${path} n'est pas un objet JSON lisible`)
     return undefined
   }
-  const unknown = Object.keys(raw).filter(one => !(LOCAL_FIELDS as readonly string[]).includes(one))
+  const unknown = Object.keys(raw).filter(one => !LOCAL_FIELDS.includes(one))
   if (unknown.length) await logOnce($, `${path} : champs inconnus de cette version, ignorés : ${unknown.join(', ')}`)
   return talkGroups($, path, raw.talkCopy)
 }
