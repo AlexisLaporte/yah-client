@@ -12,7 +12,8 @@ tout adaptateur (variable SESSION_TERMINAL pour en donner un autre) :
   close   Lit un « place » sur l'entrée : ferme son onglet.
   open    Lit {"near": place|null, "title": str|null, "tabs": [{"cwd", "command", "name"}]} :
           ouvre un onglet par entrée (« name » : le rôle de la session, sinon son nom), dans la fenêtre de « near » s'il est
-          donné, sinon dans une nouvelle fenêtre (nommée « title »). Peut écrire
+          donné, sinon dans une nouvelle fenêtre (nommée « title »). Si « near » est dans un centre de sessions
+          (yah-control-center), les onglets s'ouvrent hors de vue, dans sa liste, sans prendre l'écran. Peut écrire
           où, en une ligne pour la personne (« dans la session tmux … ») ; rien :
           le mod dit lui-même près de quelle session.
   restart Lit {"place": place, "cwd": …, "command": …} : relance la session
@@ -87,11 +88,40 @@ def checked_dir(path):
     return path
 
 
+def center_names(listen):
+    """Les noms des sessions que tient un centre de sessions (une fenêtre centre=liste) dans cette instance de kitty ;
+    None si elle n'en a pas."""
+    found = [window.get("user_vars") or {} for os_window in json.loads(kitty(listen, "ls"))
+             for tab in os_window["tabs"] for window in tab["windows"]]
+    if not any(one.get("centre") == "liste" for one in found):
+        return None
+    return {one["centre_session"] for one in found if "centre_session" in one}
+
+
+def open_in_center(near, tab, taken):
+    """Un onglet du centre reste caché, derrière une cale de la largeur de sa liste (centre=cale) : la session y attend, et la
+    liste l'affiche quand la personne la choisit. Un onglet qu'il ne connaît pas couvrirait la liste."""
+    base = f"{tab.get('name') or 'session'} (kitty)"
+    name = next(one for one in (base, *(f"{base} {i}" for i in range(2, len(taken) + 3))) if one not in taken)
+    taken.add(name)
+    wedge = kitty(near["listen"], "launch", "--type=tab", "--keep-focus", "--match", f"window_id:{near['win']}", "--var", "centre=cale",
+                  "sleep", "infinity").strip()
+    kitty(near["listen"], "launch", "--type=window", "--keep-focus", "--match", f"window_id:{wedge}", "--var", "centre=terminal",
+          "--var", f"centre_session={name}", "--cwd", tab["cwd"], *tab_command(tab))
+
+
 def open_tabs(request):
     near, tabs = request.get("near"), request["tabs"]
     for tab in tabs:
         checked_dir(tab["cwd"])
     if near:
+        taken = center_names(near["listen"])
+        if taken is not None:
+            for tab in tabs:
+                open_in_center(near, tab, taken)
+            print("dans le centre des sessions, hors de vue : choisis-la dans la liste" if len(tabs) == 1
+                  else "dans le centre des sessions, hors de vue : choisis-les dans la liste")
+            return
         for tab in tabs:
             # --match désigne un onglet : celui qui tient la fenêtre de « near ».
             kitty(near["listen"], "launch", "--type=tab", "--match", f"window_id:{near['win']}", "--cwd", tab["cwd"], *tab_command(tab))

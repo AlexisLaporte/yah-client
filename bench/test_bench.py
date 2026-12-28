@@ -5,6 +5,7 @@
 Chaque essai a son dossier personnel vide, sa copie du mod et sa base.
 """
 import importlib.util
+import json
 import os
 import shutil
 import socket
@@ -132,3 +133,37 @@ def test_conversation(tmp_path):
 
 def test_changement(tmp_path):
     run("changement.mts", tmp_path)
+
+
+def test_kitty(tmp_path):
+    """Près d'une session d'un centre, l'adaptateur kitty ouvre hors de vue, sous un nom que le centre connaît ; ailleurs, un
+    onglet comme avant. kitty est factice : il rend « ls » et note le reste."""
+    fake = tmp_path / "kitty"
+    fake.write_text(f"""#!/usr/bin/env python3
+import json, sys
+args = sys.argv[4:]
+if args[0] == "ls":
+    print(open({str(tmp_path / "ls.json")!r}).read())
+else:
+    with open({str(tmp_path / "calls.jsonl")!r}, "a") as out: out.write(json.dumps(args) + "\\n")
+    print(70)
+""")
+    fake.chmod(0o755)
+
+    def opened(*windows, count=1):
+        (tmp_path / "ls.json").write_text(json.dumps([{"id": 1, "tabs": [{"id": 1, "windows": [{"id": i, "user_vars": one} for i, one in enumerate(windows, 1)]}]}]))
+        calls = tmp_path / "calls.jsonl"
+        calls.unlink(missing_ok=True)
+        tabs = [{"cwd": str(tmp_path), "command": "true", "name": "essai dev"}] * count
+        done = subprocess.run([str(HERE.parent / "terminals" / "kitty"), "open"], input=json.dumps({"near": {"listen": "unix:x", "win": 2}, "title": None, "tabs": tabs}),
+                              text=True, capture_output=True, env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"})
+        assert done.returncode == 0, done.stderr
+        return [json.loads(line) for line in calls.read_text().splitlines()], done.stdout
+
+    calls, said = opened({}, {})
+    assert len(calls) == 1 and "--type=tab" in calls[0] and "--keep-focus" not in calls[0] and not said
+    calls, said = opened({"centre": "liste"}, {"centre_session": "essai dev (kitty)"}, count=2)
+    assert len(calls) == 4 and all("--keep-focus" in one for one in calls) and "hors de vue" in said
+    assert [one[-2:] for one in calls[::2]] == [["sleep", "infinity"]] * 2 and all("window_id:2" in one for one in calls[::2])
+    assert [next(x for x in one if x.startswith("centre_session=")) for one in calls[1::2]] == ["centre_session=essai dev (kitty) 2", "centre_session=essai dev (kitty) 3"]
+    assert all("window_id:70" in one for one in calls[1::2])
