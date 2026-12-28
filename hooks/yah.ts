@@ -1427,7 +1427,19 @@ async function sessionFile($: any, group: string, root: string) {
 
 const WORK_MODE = '644'
 
-async function syncWorkFolders($: any, releve: Releve) {
+// Un dossier désigne son groupe s'il n'est, et ne contient, celui d'aucun autre groupe actif : sinon il sert seulement à
+// ouvrir les sessions, et une session sans rôle n'y prend pas le groupe du premier venu. Les autres sont lus de yah,
+// adoptés ici ou non, là où ils mènent s'ils existent sur cette machine.
+async function isSharedFolder($: any, group: string, root: string, projects: ProjectRow[]): Promise<boolean> {
+  for (const other of projects) {
+    if (other.status !== 'active' || !other.folder || key(other.name) === key(group)) continue
+    const folder = other.folder.replace(/\/+$/, '')
+    if (`${(await realOf($, folder)) ?? folder}/`.startsWith(`${root}/`)) return true
+  }
+  return false
+}
+
+export async function syncWorkFolders($: any, releve: Releve) {
   for (const group of await adoptedGroups($)) {
     const project = releve.projects.items[group]
     if (project?.status !== 'active' || !project.folder) continue
@@ -1436,6 +1448,7 @@ async function syncWorkFolders($: any, releve: Releve) {
       if (place.isAlert) await alertOnce($, `le dossier de travail du groupe « ${group} » : ${place.refusal} ; .claude/session.json n'y est pas écrit.`)
       continue
     }
+    if (await isSharedFolder($, group, place.root, Object.values(releve.projects.items))) continue
     try {
       await sessionFile($, group, place.root)
     } catch (err: any) {

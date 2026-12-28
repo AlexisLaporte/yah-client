@@ -71,6 +71,10 @@ def test_direct(tmp_path):
     run("direct.mts", tmp_path)
 
 
+def test_dossiers(tmp_path):
+    run("dossiers.mts", tmp_path)
+
+
 def test_rappel(tmp_path):
     run("rappel.mts", tmp_path)
 
