@@ -24,6 +24,11 @@ let redraws = 0
 $.ui.invalidate = () => { redraws++ }
 
 await run(async () => {
+// ---------- Un poste sans yah ----------
+const alone = poste(B + '/seul', 'seul', () => { throw new Error('aucun appel attendu') })
+fs.rmSync(B + '/seul/.config/yah/client.json')
+const off = await alone.session(randomUUID())
+check('sans client yah : la valeur de départ, sans erreur', (await off.yah.restMinutes(off.$)) === 10 && (await off.yah.infoWakes(off.$)) === false)
 // ---------- Le poste ----------
 const file = B + '/.config/yah/local.json'
 let turn = 0

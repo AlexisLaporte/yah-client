@@ -1271,7 +1271,8 @@ async function pullPreferences($: any, held: Held, now: number) {
 }
 
 async function readPreferences($: any): Promise<{ restMinutes?: unknown; infoWakes?: unknown }> {
-  const cache = Y.config ? await readJson($, preferencesPath()) : undefined
+  if (!Y.config) return {}
+  const cache = await readJson($, preferencesPath())
   return cache?.source === source() ? cache : {}
 }
 
