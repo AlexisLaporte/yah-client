@@ -36,7 +36,7 @@ async function minutes(boss: Session, role: string, count: number) {
 
 await run(async () => {
   addRole('chief alpha', null)
-  for (const role of ['essai tenu', 'essai autre', 'essai neuf', 'essai tard', 'essai refus', 'essai passe']) addRole(role, 'chief alpha')
+  for (const role of ['essai tenu', 'essai autre', 'essai neuf', 'essai tard', 'essai refus', 'essai passe', 'essai compte', 'essai absent']) addRole(role, 'chief alpha')
   const boss = await start('chief alpha')
 
   // ---------- Tenue par un processus qui ne bat plus ----------
@@ -149,4 +149,23 @@ await run(async () => {
   await at.pull(boss)
   await turn(reader, 'overloaded')
   check('refusé après lecture : rien au journal', !lines('essai passe').length && !refusals()['essai passe'], lines('essai passe'))
+
+  // ---------- Après un changement de compte (claude-helper profile switch) ----------
+  const config = `${at.B}/.config/claude-helper`, state = `${at.B}/.local/state/claude-helper`
+  for (const dir of [config, state]) fs.mkdirSync(dir, { recursive: true })
+  const moveTo = (to: string) => fs.writeFileSync(`${state}/switch.json`, JSON.stringify({ to, at: Date.now() + clock.late }))
+  fs.writeFileSync(`${config}/config.toml`, 'main_profile = "maison"\n[session_env]\nmain_profile = "piège"\n')
+  moveTo('maison')
+  const movedSid = at.closed('essai compte', 1)
+  demand('essai compte')
+  await at.pull(boss)
+  await at.wake(boss, 1)
+  const command = at.opened().find(line => line.includes(movedSid)) ?? ''
+  check('vers le compte principal, sous son nom de claude-helper : rouverte dans ~/.claude', command.includes(`CLAUDE_CONFIG_DIR=${at.B}/.claude`) && !command.includes('.claude-maison') && !lines('essai compte').length, [command, lines('essai compte')])
+  fs.writeFileSync(`${config}/machine.toml`, "main_profile = 'bureau' # ici\n")
+  const absentSid = at.closed('essai absent', 1)
+  demand('essai absent')
+  await at.pull(boss)
+  await at.wake(boss, 1)
+  check('machine.toml l\'emporte ; un compte absent d\'ici reste un refus', !opened(absentSid) && lines('essai absent').length === 1 && lines('essai absent')[0]!.includes('.claude-maison'), lines('essai absent'))
 })

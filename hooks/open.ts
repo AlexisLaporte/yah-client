@@ -13,6 +13,7 @@ import { groupFolder } from './yah'
 
 // Le dernier changement de compte voulu par la personne (claude-helper profile switch) : { to, at }, écrit par
 // claude-helper. undefined : aucun. Un fichier illisible ou mal formé est une erreur : il ne dit plus quel compte prendre.
+// Le compte principal y porte le nom que claude-helper lui donne : c'est « claude » ici, celui de ~/.claude.
 async function accountSwitch($: any): Promise<{ to: string; at: number } | undefined> {
   const path = `${S.home}/.local/state/claude-helper/switch.json`
   if (!(await $.fs.exists(path))) return undefined
@@ -25,7 +26,24 @@ async function accountSwitch($: any): Promise<{ to: string; at: number } | undef
   if (typeof asked?.to !== 'string' || !PROFILE.test(asked.to) || !Number.isSafeInteger(asked.at) || asked.at <= 0) {
     throw new Error(`le dernier changement de compte est mal formé (${path})`)
   }
-  return { to: asked.to, at: asked.at }
+  return { to: asked.to === (await mainProfile($)) ? 'claude' : asked.to, at: asked.at }
+}
+
+// Le nom que claude-helper donne au compte de ~/.claude : son réglage main_profile, dans config.toml ou, avant lui,
+// machine.toml (les réglages propres à cette machine) ; « main » par défaut.
+async function mainProfile($: any): Promise<string> {
+  for (const file of ['machine.toml', 'config.toml']) {
+    const path = `${S.home}/.config/claude-helper/${file}`
+    if (!(await $.fs.exists(path))) continue
+    // Les réglages simples d'un TOML précèdent sa première table.
+    const top = String(await $.fs.read(path)).split(/^\s*\[/m)[0]!
+    const line = top.match(/^\s*main_profile\s*=\s*(.*)$/m)
+    if (!line) continue
+    const name = line[1]!.match(/^(["'])([A-Za-z0-9_-]{1,40})\1\s*(#.*)?$/)?.[2]
+    if (!name) throw new Error(`le nom du compte principal est illisible (main_profile, ${path})`)
+    return name
+  }
+  return 'main'
 }
 
 // Le compte d'une session à rouvrir, ou de la session neuve qui la remplace : celui de son dernier tour, sauf si
