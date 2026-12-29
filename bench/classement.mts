@@ -240,6 +240,17 @@ check('annonce : la raison que donne yah', saying('late').endsWith('« Ouvrir la
 putThreads([{ ...ended, channel: 'invite', last: { ...ended.last, at: now - 3 * 60_000 } }])
 check('annonce : aussi pour une demande tapée, sans appel à yah', (await fils.newsLine($))?.text.includes('étapes de « Ouvrir la serre »'))
 
+// ---------- Où le bandeau vaut la personne ----------
+{
+  const threadsMod = await import(M + '/threads')
+  const born = { id: 1, kind: 'message', author: 'moi', channel: 'session', machine: 'ici' }
+  const placeOf = (...rest: any[]) => threadsMod.bandPlace({ id: 1, assignee: 'personne', messages: [born, ...rest] })
+  const by = (more: any) => ({ id: 2, kind: 'passee', author: 'moi', channel: 'session', machine: 'ici', ...more })
+  check('bandeau : passée d\'ici, il vaut ici', !placeOf(by({})).passedBy)
+  check('bandeau : la réponse de la personne par la page ne le ferme pas', !placeOf(by({ author: 'personne', channel: 'page', machine: null }), by({ id: 3 })).passedBy)
+  check('bandeau : passée par une autre machine, même à un rôle : la page', placeOf(by({ machine: 'ailleurs', detail: { to: 'autre' } }), by({ id: 3 })).passedBy === 'ailleurs')
+}
+
 const { goPrompt } = await import(M + '/go')
 check('/go : nouvelle consigne', goPrompt('').includes('NOW est la réponse normale') && goPrompt('').includes('(why)') && goPrompt('').includes('donne son numéro (update, when), elle revient seule') && !/waiting_for|starts_after|queue/.test(goPrompt('')))
 console.log(`\n${ok} OK, ${bad} échec(s).`)

@@ -56,7 +56,7 @@ function asTask(one: Header, status: TaskStatus): Task {
     ...(one.channel === 'invite' ? { isRequest: true } : {}),
     ...(one.priority ? { priority: one.priority } : {}), ...(one.due ? { due: one.due } : {}),
     ...(one.ref ? { ref: one.ref } : {}), ...(one.owner ? { owner: oneLine(one.owner, NAME_MAX) } : {}),
-    ...(one.blocking ? { blocking: true } : {}), ...(S.role && isToRead(one, S.role) ? { isToRead: true } : {}), ...(one.starred ? { starred: true } : {}),
+    ...(one.partner ? { isShared: true } : {}), ...(one.blocking ? { blocking: true } : {}), ...(S.role && isToRead(one, S.role) ? { isToRead: true } : {}), ...(one.starred ? { starred: true } : {}),
     ...(one.urgency ? { urgency: one.urgency } : {}), ...(one.returnsOn ? { returnsOn: one.returnsOn } : {}),
     ...(one.reminders?.length ? { reminders: one.reminders } : {}), ...(one.waitingFor ? { waitingFor: oneLine(one.waitingFor, WAITING_MAX) } : {}),
     ...(one.steps?.length ? { steps: one.steps } : {}), ...(one.partOf ? { partOf: one.partOf } : {}), ...(one.startsAfter ? { startsAfter: one.startsAfter } : {}),
@@ -74,12 +74,12 @@ async function heldOf($: any, one: Header, body: { place: BandPlace } | undefine
 async function elsewhere($: any, place: BandPlace, isInfo: boolean): Promise<string | undefined> {
   if (!place.passedBy && place.machine === S.machine) return undefined
   const gesture = isInfo ? '« Lu »' : 'réponds'
-  const from = place.passedBy ? `Passée à toi depuis la machine ${place.passedBy}` : `${isInfo ? 'Écrite' : 'Posée'} depuis la machine ${place.machine ?? '?'}`
+  const from = place.passedBy ? `Passée depuis la machine ${place.passedBy}` : `${isInfo ? 'Écrite' : 'Posée'} depuis la machine ${place.machine ?? '?'}`
   return `${from} : ${gesture} sur ${await boitePage($)}.`
 }
 
 // Ce que l'affichage montre d'un rôle : ses tâches en « maintenant » (hors demandes tapées, qui sont le
-// tour lui-même, sauf découpées : elles lui survivent), ses Nouvelles, son « plus tard », son « J'attends » (avec le rôle qui porte chacune),
+// tour lui-même, sauf découpées ou à deux : elles lui survivent), ses Nouvelles, son « plus tard », son « J'attends » (avec le rôle qui porte chacune),
 // et le bandeau (questions d'abord, puis infos).
 export async function screenOf($: any): Promise<{ mine: Task[]; news: Task[]; later: Task[]; awaited: Task[]; band: Task[] } | undefined> {
   if (!S.role) return undefined
@@ -104,7 +104,7 @@ export async function screenOf($: any): Promise<{ mine: Task[]; news: Task[]; la
     await update($, askedContexts, (known: Record<string, string>) => Object.fromEntries(Object.entries(known).filter(([id]) => live.has(id))))
   }
   return {
-    mine: views.now.filter(one => one.channel !== 'invite' || !!one.steps?.length).map(one => asTask(one, 'pending')),
+    mine: views.now.filter(one => one.channel !== 'invite' || !!one.steps?.length || !!one.partner).map(one => asTask(one, 'pending')),
     news: views.news.map(one => ({ ...asTask(one, 'pending'), ...(one.kind === 'info' ? { isInfo: true } : {}) })),
     later: views.later.map(one => asTask(one, 'pending')),
     awaited: views.waiting.map(one => ({ ...asTask(one, 'pending'), ...(one.assignee ? { carrier: one.assignee } : {}) })),
@@ -170,7 +170,7 @@ async function afterGesture($: any, one: BandGesture, after: Header | void) {
   const upTo = after?.last?.id ?? one.id
   await noteAnnounced($, { [String(one.id)]: upTo })
   await yahThreadRead($, one.id, upTo).catch((err: any) => logOnce($, `yah : ${err?.message ?? err}`))
-  $.clock.after(100, () => void submitWithNews($, `La personne a répondu depuis le bandeau :\n- n° ${one.id} « ${one.subject} » : ${one.said}`)
+  $.clock.after(100, () => void submitWithNews($, `La personne a répondu depuis le bandeau :\n- n° ${one.id} « ${one.subject} » : ${one.said}${after?.status === 'ouverte' ? '\nLa demande est de nouveau à toi : reprends-la.' : ''}`)
     .catch((err: any) => $.ui.toast(`Réponse non transmise à la session (elle est dans yah) : ${err?.message ?? err}`)))
 }
 
@@ -209,6 +209,7 @@ export async function bandAct($: any, id: number, answer: string | undefined) {
   const refused = await elsewhere($, body.place, header.kind === 'info')
   if (refused) throw new Error(refused)
   if ((await read($, pendingBand)).some(one => one.id === id)) throw new Error(`Ta réponse au ${shortNumber(id)} attend encore yah : elle repart seule.`)
+  if (header.partner && answer === NO_ANSWER) throw new Error(`Une demande à deux ne s'écarte pas d'ici : réponds, ou clos-la sur ${await boitePage($)}.`)
   const base = { id, key: crypto.randomUUID(), at: await $.clock.now(), subject: oneLine(header.subject, SUBJECT_MAX), upTo: body.last }
   // Le bouton choisi, par sa place parmi ceux que le bandeau montre.
   const choice = answer === undefined ? -1 : optionsOf(header).indexOf(answer)

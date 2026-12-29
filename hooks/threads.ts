@@ -38,6 +38,9 @@ export type Header = {
   assignee: string | null; status: ThreadStatus | null; queue: Queue | null; rank: number | null
   priority: Priority | null; blocking: boolean; due: string | null; ref: string | null; owner: string | null
   options: string[] | null; about: string | null
+  // Une demande à deux, portée par un humain et un agent : assignee est celui dont c'est le tour, partner l'autre, qui
+  // l'attend. L'humain seul la clôt ; sa réponse rend le tour. Absent d'un yah plus ancien, ou null : elle n'est pas à deux.
+  partner?: string | null
   // Une priorité de la personne (l'étoile ★), qu'elle seule retire, sur le site ; un yah plus ancien ne la
   // rend pas : absente vaut faux.
   starred?: boolean
@@ -150,7 +153,8 @@ export function viewsOf(actor: string, headers: Iterable<Header>): Views {
     const isCarrier = same(one.assignee, wanted)
     if (isCarrier && one.queue === 'now') views.now.push(one)
     if (isCarrier && one.queue === 'later') views.later.push(one)
-    if (one.status === 'ouverte' && ((same(one.author, wanted) && !isCarrier && (!one.partOf || one.blocking)) || (isCarrier && one.owner !== null))) views.waiting.push(one)
+    const isWaiting = (same(one.author, wanted) && !isCarrier && (!one.partOf || one.blocking)) || same(one.partner, wanted) || (isCarrier && one.owner !== null)
+    if (one.status === 'ouverte' && isWaiting) views.waiting.push(one)
   }
   views.now.sort(nowOrder)
   views.later.sort(laterOrder)
@@ -229,20 +233,18 @@ export function wakeCause(actor: string, headers: Iterable<Header>): Header | un
   return causes.sort(wakeOrder)[0]
 }
 
-// Où le bandeau vaut la personne sur ce fil : sur la machine qui a ouvert le fil (machine), si aucune autre ne
-// lui a passé la demande (passedBy : la première qui l'a fait) ; ailleurs, la page /boite. Plus stricte que la
-// règle d'avant de yah (la machine de la dernière session qui lui a passé la demande, sinon celle qui a ouvert
-// le fil) : ce qu'elle admet, les deux règles l'admettent. Un passage dont on ne sait pas à qui il est allé
-// compte comme passé à la personne.
+// Où le bandeau vaut la personne sur ce fil, comme yah le veut : la machine de la session qui l'a ouvert, tant qu'aucune
+// autre ne l'a passé, à qui que ce soit (passedBy : la première qui l'a fait) ; ailleurs, la page /boite. Ce que la personne
+// a passé elle-même sur sa page (à deux, sa réponse rend le tour) ne compte pas : aucune machine n'y a touché.
 export type BandPlace = { machine: string | null; passedBy?: string }
 
 export function bandPlace(thread: Thread): BandPlace {
   const machine = thread.messages.find(one => one.id === thread.id)?.machine ?? null
-  const passer = thread.messages.find(one => one.kind === 'passee' && one.machine !== machine && isPassedToPerson(one, thread))
+  const passer = thread.messages.find(one => one.kind === 'passee' && one.machine !== machine && !(one.author === PERSON && one.channel === 'page'))
   return passer ? { machine, passedBy: passer.machine ?? '?' } : { machine }
 }
 
-function isPassedToPerson(message: Message, thread: Thread): boolean {
-  const to = (message.detail as { to?: unknown } | null)?.to
-  return typeof to === 'string' ? key(to) === PERSON : thread.assignee === PERSON
+// À deux : l'humain a répondu, le tour revient à l'agent.
+export function isHandedBack(one: Header): boolean {
+  return !!one.partner && one.last?.kind === 'passee' && same(one.last.author, key(one.partner))
 }

@@ -485,6 +485,54 @@ try {
   check('invite : close à la fin du tour, avec le début de la réponse', t?.status === 'faite' && t.messages.at(-1).text === 'La ligne attendait la fin du tour : corrigé.', t?.messages?.at(-1))
   T.isPersonTurn = false
 
+  // ---------- Une demande à deux : la session donne le tour à la personne, sa réponse le lui rend ----------
+  const taskDef = ((await as(ROLE, 'GET', '/tools')).body.tools as any[]).find(one => one.name === 'task')
+  if (taskDef.inputSchema.properties.turn) {
+    const give = (id: number, result: string) => outils.taskTool($, { action: 'update', id, turn: 'personne', result })
+    const inBand = async (id: number) => { await pull(); await vues.fetchBandBodies($); await tasks.refreshTasks($); return T.band.find((x: any) => x.id === id) }
+    const lineAbout = async (id: number) => { const line = await fils.newsLine($); return line?.text.split('\n').find((x: string) => x.includes(`n° ${id}`)) }
+    const fromPage = (id: number, version: number, upTo: number, text: string) => as(ROLE, 'POST', `/threads/${id}/close`, { status: 'faite', result: text, upTo }, { channel: 'bandeau', version })
+    for (const who of ['à elle-même', 'd\'un autre rôle', 'tapée']) {
+      let id: number
+      if (who === 'à elle-même') id = num(await outils.taskTool($, { action: 'create', subject: 'Choisir la couleur' }))
+      else if (who === 'tapée') id = Number((await as(ROLE, 'POST', '/threads', { kind: 'demande', to: { actor: ROLE }, subject: 'Choisir la forme', text: 'Quelle forme ?' }, { channel: 'invite' })).body?.id)
+      else id = Number((await as(CTO, 'POST', '/threads', { kind: 'demande', to: { actor: ROLE }, subject: 'Choisir la taille', text: 'x' })).body?.id)
+      await outils.sendTool($, { action: 'read', id })
+      const gave = await give(id, 'Rouge ou bleu ?')
+      check(`à deux, ${who} : le tour est donné`, gave.includes('le tour est à'), gave)
+      const shown = await inBand(id)
+      check(`à deux, ${who} : au bandeau de la session, avec son texte`, String(shown?.result ?? '').includes('Rouge ou bleu ?') && !shown.held, shown ?? T.band.map((x: any) => x.id))
+      check(`à deux, ${who} : dans J'attends`, T.awaited.some((x: any) => x.id === id), T.awaited.map((x: any) => x.id))
+      submitted.length = 0
+      const dropped = await refusal(() => vues.bandAct($, id, vues.NO_ANSWER))
+      check(`à deux, ${who} : écarter ne l'abandonne pas`, !!dropped && (await thread(id)).status === 'ouverte', dropped)
+      const refused = await refusal(() => vues.bandAct($, id, 'Rouge'))
+      await sleep(300)
+      let seen = await thread(id)
+      check(`à deux, ${who} : la réponse rend le tour, l'en-tête reste ouvert`, !refused && seen.status === 'ouverte' && low(seen.assignee) === ROLE, { refused, seen })
+      check(`à deux, ${who} : elle quitte le bandeau`, !(await inBand(id)), T.band)
+      check(`à deux, ${who} : la session l'apprend par un tour`, submitted.some(x => x.includes(`n° ${id}`) && x.includes('Rouge')), submitted)
+      check(`à deux, ${who} : pas annoncée une seconde fois`, !(await lineAbout(id)))
+      // Un second tour, dont la réponse vient d'ailleurs que du bandeau de cette session.
+      await give(id, 'Clair ou foncé ?')
+      seen = await thread(id)
+      const back = await fromPage(id, seen.version, seen.last.id, 'Foncé')
+      check(`à deux, ${who} : un second tour revient aussi`, back.status === 200, back)
+      await pull()
+      const said = await lineAbout(id)
+      check(`à deux, ${who} : annoncée aussitôt, la personne te rend la main`, !!said && said.includes('la personne te rend la main'), said)
+      check(`à deux, ${who} : rouvrirait la session fermée`, (await yah.threadHeaders($)).some((x: any) => x.id === id && threadsMod.wakeCause(ROLE, [x])))
+      await outils.sendTool($, { action: 'read', id })
+      seen = await thread(id)
+      const over = await as(ROLE, 'POST', `/threads/${id}/close`, { status: 'abandonnee', result: 'essai fini', upTo: seen.last.id }, { channel: 'bandeau', version: seen.version })
+      check(`à deux, ${who} : la personne la clôt`, over.status === 200, over)
+      await pull()
+      const ended = await lineAbout(id)
+      if (who === 'tapée') check('à deux, tapée : seul le tour qui revient s\'annonce, pas sa fin', !ended, ended)
+      await outils.sendTool($, { action: 'read', id })
+    }
+  }
+
   // ---------- La relève incrémentale ----------
   await pull()
   const c1 = cache()

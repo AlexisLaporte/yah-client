@@ -393,13 +393,15 @@ function bandChoices(task: Task) {
 // Les chiffres des boutons de réponse, pour l'aide : « 1, 2 ou 9 » (9 : écarter).
 function answerDigits(task: Task) {
   const digits = bandChoices(task).map((_, at) => String(at + 1))
+  if (task.isShared) return digits.join(', ')
   return digits.length ? `${digits.join(', ')} ou 9` : '9'
 }
 
 // L'aide du champ de réponse, et de la vue sur une question : « 1, 2 ou 9 : ce bouton (champ vide) ; … ».
 function answerHelp(task: Task) {
   if (task.held) return task.held
-  return `${answerDigits(task)} : ce bouton (champ vide) ; sinon ta réponse, puis Entrée`
+  const digits = answerDigits(task)
+  return digits ? `${digits} : ce bouton (champ vide) ; sinon ta réponse, puis Entrée` : 'Ta réponse, puis Entrée'
 }
 
 // Ce que fait le bouton de ce chiffre sur une question ou une information (sa touche : Maj+chiffre ;
@@ -415,6 +417,8 @@ function digitAction($: any, task: Task, digit: number, isBig: boolean): (() => 
   }
   if (task.held) return undefined
   // Toujours là : la personne peut ne pas répondre ; la session l'apprend et ne repose pas la question.
+  // À deux, écarter abandonnerait le travail de la session : la personne clôt sur la page.
+  if (digit === 9 && task.isShared) return undefined
   if (digit === 9) return () => bandAnswer($, task.id, task.status === 'to_you' ? NO_ANSWER : undefined)
   const label = digit >= 1 ? bandChoices(task)[digit - 1] : undefined
   if (label === undefined) return undefined
@@ -468,7 +472,7 @@ function bandControls($: any, e: any, task: Task, isBig: boolean) {
       {!isBig && <Button key="band:big" hotkey="a" label="A. Agrandir" onPress={() => void toggleOverview($)} />}
       <Button key="band:cancel" hotkey="c" label="C. Annuler" onPress={() => void bandCancel($)} />
       {T.band.length > 1 && <Button key="band:next" hotkey="7" label="7. Suivante" onPress={press(7)} />}
-      <Button key="band:drop" hotkey="9" label="9. Écarter" onPress={press(9)} />
+      {!task.isShared && <Button key="band:drop" hotkey="9" label="9. Écarter" onPress={press(9)} />}
     </Box>,
     isBig && <Input key={field} autoFocus label="Réponse" rows={ANSWER_ROWS}
       placeholder={answerHelp(task)}

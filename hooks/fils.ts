@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import { S } from './state'
 import { closedText, isClosedStep, isStepsNote } from './steps'
-import { isNudge, isOnlyNudged, isRecall, lastAuthor, newsOf, pressOf, readerOf, wakeCause } from './threads'
+import { isHandedBack, isNudge, isOnlyNudged, isRecall, lastAuthor, newsOf, pressOf, readerOf, wakeCause } from './threads'
 import { shortDay } from './urgency'
 import type { Header, Press } from './threads'
 import { PERSON, infoWakes, threadHeaders, yahThreads } from './yah'
@@ -147,6 +147,8 @@ export function lineOf(one: Header, role: string, arranged?: string) {
   if ((last.kind === 'faite' || last.kind === 'abandonnee') && one.author && key(one.author) === key(role)) {
     return `n° ${one.id}, ta demande « ${subject} » : ${last.kind === 'faite' ? 'faite' : 'abandonnée'} par ${by(last.author)}`
   }
+  // À deux : l'humain a répondu, l'agent reprend.
+  if (isHandedBack(one)) return `n° ${one.id}, ${by(last.author)} te rend la main sur « ${subject} »`
   if (last.kind === 'passee') return `n° ${one.id}, ${kind} passée à toi par ${by(last.author)} : « ${subject} »`
   if (last.kind === 'rouverte') return `n° ${one.id}, ${kind} rouverte par ${by(last.author)} : « ${subject} »`
   if (last.kind === 'rangee') return `n° ${one.id}, ${kind} « ${subject} », changée par ${by(last.author)}${arranged ? ` : ${arranged}` : ''}`
@@ -154,7 +156,8 @@ export function lineOf(one: Header, role: string, arranged?: string) {
 }
 
 // La ligne des fils nouveaux de ce rôle, et ce qu'elle annonce ; undefined si rien de neuf. Une demande
-// que la personne a tapée à l'invite (canal invite) n'est jamais annoncée : elle est le tour lui-même ; sauf quand ses étapes avancent.
+// que la personne a tapée à l'invite (canal invite) n'est jamais annoncée : elle est le tour lui-même ; sauf quand ses étapes avancent, ou
+// qu'à deux, la personne lui rend la main.
 // how « opening » : la ligne qui ouvre un tour, avec tout ce qui est nouveau, s'il y a de quoi l'ouvrir maintenant. « joined » : celle
 // qui se joint à un tour ouvert par autre chose, avec ce qui n'est ni pressé ni attendu ; sans appel à yah, le message de la personne l'attend.
 // openedAt : la session vient de s'ouvrir, à cette heure, et n'a pas eu de tour ; ce qui l'a rouverte (wakeCause) n'attend pas.
@@ -168,7 +171,7 @@ export async function newsLine($: any, how: 'opening' | 'joined' = 'opening', op
   await update($, announced, onlyLive)
   await update($, toldUnread, onlyLive)
   const known = await read($, announced), told = await read($, toldUnread)
-  const news = newsOf(role, headers).filter(one => one.channel !== 'invite' || isStepsNote(one))
+  const news = newsOf(role, headers).filter(one => one.channel !== 'invite' || isStepsNote(one) || isHandedBack(one))
   const isMoved = (one: Header) => (known[String(one.id)] ?? -1) < lastId(one)
   // Le rôle vient d'y écrire : rien à lui annoncer, sauf le message d'un autre, arrivé avant le sien, qu'aucune
   // ligne ne lui a dit.
@@ -225,11 +228,12 @@ export async function noteAnnounced($: any, marks: Record<string, number>) {
   await update($, announced, (known: Record<string, number>) => ({ ...known, ...marks }))
 }
 
-// Ce que ce rôle a posé à la personne et qui vit encore : ses questions ouvertes, ses infos non lues.
+// Ce que ce rôle a posé à la personne et qui vit encore : ses questions ouvertes, les demandes à deux dont il lui a donné
+// le tour, qui que soit leur auteur, et ses infos non lues.
 export async function forPerson($: any): Promise<Header[]> {
   if (!S.role) return []
   const mine = key(S.role)
-  return (await threadHeaders($)).filter(one => one.author && key(one.author) === mine && one.channel !== 'invite'
+  return (await threadHeaders($)).filter(one => (one.partner ? key(one.partner) === mine : one.author && key(one.author) === mine && one.channel !== 'invite')
     && ((one.kind === 'demande' && one.assignee === PERSON && one.status === 'ouverte')
       || (one.kind === 'info' && one.to && 'actor' in one.to && one.to.actor === PERSON && (one.readers.find(r => r.actor === PERSON)?.unread ?? 1) > 0)))
 }
