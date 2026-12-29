@@ -182,3 +182,53 @@ else:
     assert [one[-2:] for one in calls[::2]] == [["sleep", "infinity"]] * 2 and all("window_id:2" in one for one in calls[::2])
     assert [next(x for x in one if x.startswith("centre_session=")) for one in calls[1::2]] == ["centre_session=essai dev (kitty) 2", "centre_session=essai dev (kitty) 3"]
     assert all("window_id:70" in one for one in calls[1::2])
+
+
+def test_kitty_sans_voisine(tmp_path):
+    """Aucune fenêtre à rejoindre : un centre ouvert reçoit la session, d'abord celui qui suit son projet ; sinon une fenêtre à elle.
+    kitty et systemd-run sont factices ; une instance fermée ne répond pas."""
+    calls, runtime = tmp_path / "calls.jsonl", tmp_path / "run"
+    runtime.mkdir()
+    for name, body in (("kitty", """
+to, args = sys.argv[3], sys.argv[4:]
+at = to.removeprefix("unix:") + ".json"
+if not os.path.exists(at): sys.exit("fermée")
+if args[0] == "ls": print(open(at).read())
+else:
+    open(CALLS, "a").write(json.dumps([to.rsplit("/", 1)[1], *args]) + "\\n"); print(70)
+"""), ("systemd-run", 'open(CALLS, "a").write(json.dumps(["fenêtre"]) + "\\n")')):
+        fake = tmp_path / name
+        fake.write_text(f"#!/usr/bin/env python3\nimport json, os, sys\nCALLS = {str(calls)!r}\n{body}")
+        fake.chmod(0o755)
+
+    def kitty(name, *windows):
+        (runtime / name).touch()
+        (runtime / f"{name}.json").write_text(json.dumps([{"id": 1, "tabs": [{"id": 1, "windows": [{"id": i, **one} for i, one in enumerate(windows, 1)]}]}]))
+
+    def center(name, ident, everything, *projects):
+        kitty(name, {"user_vars": {"centre": "liste"}, "cmdline": ["python3", "/x/bin/vps-centre-liste", ident]})
+        (runtime / f"vps-centre-{ident}.choix.json").write_text(json.dumps({"vue": {"tout": everything, "projets": projects}}))
+
+    def opened(group, own=None):
+        calls.unlink(missing_ok=True)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("KITTY")} | {"PATH": f"{tmp_path}:{os.environ['PATH']}", "HOME": str(tmp_path), "XDG_RUNTIME_DIR": str(runtime)}
+        done = subprocess.run([str(HERE.parent / "terminals" / "kitty"), "open"], text=True, capture_output=True, env=env | ({"KITTY_LISTEN_ON": f"unix:{runtime}/{own}"} if own else {}),
+                              input=json.dumps({"near": None, "title": group, "tabs": [{"cwd": str(tmp_path), "command": "true", "name": "essai dev"}]}))
+        assert done.returncode == 0, done.stderr
+        return [json.loads(line)[0] for line in calls.read_text().splitlines()], done.stdout
+
+    (runtime / "kitty-1").touch()  # une instance fermée
+    kitty("kitty-2", {"user_vars": {}})
+    assert opened("serre") == (["fenêtre"], "")
+    center("kitty-3", "33", False, "jardin")
+    where, said = opened("serre")
+    assert where == ["kitty-3"] * 2 and "hors de vue" in said
+    center("kitty-4", "44", True)
+    assert opened("serre")[0] == ["kitty-4"] * 2
+    center("kitty-5", "55", False, "serre")
+    assert opened("serre")[0] == ["kitty-5"] * 2 and opened("jardin")[0] == ["kitty-3"] * 2
+    center("kitty-6", "66", True)
+    assert opened("ailleurs", own="kitty-6")[0] == ["kitty-6"] * 2
+    assert opened(None)[0] == ["kitty-4"] * 2
+    (runtime / "vps-centre-44.choix.json").write_text("illisible")
+    assert opened(None)[0] == ["kitty-6"] * 2

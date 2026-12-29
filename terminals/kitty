@@ -12,8 +12,9 @@ tout adaptateur (variable SESSION_TERMINAL pour en donner un autre) :
   close   Lit un « place » sur l'entrée : ferme son onglet.
   open    Lit {"near": place|null, "title": str|null, "tabs": [{"cwd", "command", "name"}]} :
           ouvre un onglet par entrée (« name » : le rôle de la session, sinon son nom), dans la fenêtre de « near » s'il est
-          donné, sinon dans une nouvelle fenêtre (nommée « title »). Si « near » est dans un centre de sessions
-          (yah-control-center), les onglets s'ouvrent hors de vue, dans sa liste, sans prendre l'écran. Peut écrire
+          donné, sinon dans un centre de sessions (yah-control-center) ouvert sur ce poste, sinon dans une nouvelle
+          fenêtre (nommée « title »). Dans un centre, les onglets s'ouvrent hors de vue, dans sa liste, sans prendre
+          l'écran. Peut écrire
           où, en une ligne pour la personne (« dans la session tmux … ») ; rien :
           le mod dit lui-même près de quelle session.
   restart Lit {"place": place, "cwd": …, "command": …} : relance la session
@@ -26,6 +27,7 @@ tout adaptateur (variable SESSION_TERMINAL pour en donner un autre) :
 Code de sortie non nul + message sur stderr en cas d'échec.
 kitty doit avoir allow_remote_control et listen_on.
 """
+import glob
 import json
 import os
 import re
@@ -98,6 +100,37 @@ def center_names(listen):
     return {one["centre_session"] for one in found if "centre_session" in one}
 
 
+def follows(window, group):
+    """2 : ce centre suit ce projet ; 1 : il les suit tous ; 0 : ni l'un ni l'autre, ou il ne le dit pas. Il garde ses choix
+    dans un fichier au nom de l'identifiant que reçoit sa liste."""
+    line = window.get("cmdline") or []
+    ident = next((after for one, after in zip(line, line[1:]) if one.endswith("vps-centre-liste")), "")
+    if not re.fullmatch(r"[0-9]+", ident):
+        return 0
+    try:
+        with open(os.path.join(os.environ.get("XDG_RUNTIME_DIR", ""), f"vps-centre-{ident}.choix.json")) as kept:
+            view = json.load(kept)["vue"]
+        return 1 if view["tout"] else 2 if group in view["projets"] else 0
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0
+
+
+def open_center(group):
+    """La liste d'un centre ouvert sur ce poste, là où un onglet peut s'ouvrir : celui qui suit ce projet d'abord, puis celui
+    d'où part la demande ; None s'il n'y en a pas. Une instance de kitty qui ne répond pas est passée : elle a pu se fermer."""
+    own = os.environ.get("KITTY_LISTEN_ON")
+    sockets = [f"unix:{one}" for one in sorted(glob.glob(os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/nonexistent", "kitty-*")))]
+    found = []
+    for listen in dict.fromkeys([*([own] if own else []), *sockets]):
+        try:
+            out = subprocess.run(["kitty", "@", "--to", listen, "ls"], capture_output=True, text=True, timeout=1)
+            windows = [one for os_window in json.loads(out.stdout) for tab in os_window["tabs"] for one in tab["windows"]] if out.returncode == 0 else []
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            continue
+        found += [(follows(one, group), {"listen": listen, "win": one["id"]}) for one in windows if (one.get("user_vars") or {}).get("centre") == "liste"]
+    return max(found, key=lambda one: one[0])[1] if found else None
+
+
 def open_in_center(near, tab, taken):
     """Un onglet du centre reste caché, derrière une cale de la largeur de sa liste (centre=cale) : la session y attend, et la
     liste l'affiche quand la personne la choisit. Un onglet qu'il ne connaît pas couvrirait la liste."""
@@ -114,6 +147,7 @@ def open_tabs(request):
     near, tabs = request.get("near"), request["tabs"]
     for tab in tabs:
         checked_dir(tab["cwd"])
+    near = near or open_center(request.get("title"))
     if near:
         taken = center_names(near["listen"])
         if taken is not None:
