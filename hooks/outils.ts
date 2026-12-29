@@ -8,8 +8,8 @@ import { noteAskedContext } from './vues'
 import { alertOnce, callTool, isMaybeDone, isUnreachable, logOnce, savedTools, yahTools } from './yah'
 import type { ToolName, ToolReply, Tools } from './yah'
 
-// ---------- Les quatre outils des sessions : yah répond ----------
-// send, role, task et ask vivent dans yah (leurs consignes, leurs contrôles, leurs réponses). Le mod les
+// ---------- Les outils des sessions : yah répond ----------
+// send, role, task, ask et project vivent dans yah (leurs consignes, leurs contrôles, leurs réponses). Le mod les
 // déclare tels que yah les donne (GET /tools) et transmet chaque appel (POST /tools/{nom}) ; il ne répond
 // lui-même qu'à ce qui se fait sur sa machine : les paramètres here de yah (role : prendre un rôle, adopter
 // ou quitter un groupe), role sans paramètre, et la liste de tâches d'une session sans rôle, gardée sur
@@ -64,7 +64,7 @@ export async function refreshTools($: any) {
   }
 }
 
-// Un appel d'un des quatre outils : sa réponse, ou son refus avec la raison.
+// Un appel d'un des outils : sa réponse, ou son refus avec la raison.
 export async function toolCall($: any, tool: ToolName, params: Record<string, unknown>): Promise<{ result: string } | { deny: string }> {
   try {
     const local = await here($, tool, params)
@@ -171,7 +171,7 @@ async function send($: any, tool: ToolName, params: Record<string, unknown>, isC
   try {
     return await callTool($, tool, params, isConfirmed, crypto.randomUUID())
   } catch (err) {
-    if (isMaybeDone(err)) throw new Error(`${tool} : yah n'a pas répondu, même après trois envois ; le geste est peut-être parti. Vérifie (outil task, action list ou get) avant de le refaire.`)
+    if (isMaybeDone(err)) throw new Error(`${tool} : yah n'a pas répondu, même après trois envois ; le geste est peut-être parti. Vérifie (outil ${tool === 'project' ? 'project, action list' : 'task, action list ou get'}) avant de le refaire.`)
     if (isUnreachable(err)) throw new Error(`${tool} : yah ne répond pas, rien n'est parti ; refais le geste dans un moment.`)
     throw err
   }

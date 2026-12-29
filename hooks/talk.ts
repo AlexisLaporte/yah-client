@@ -27,7 +27,7 @@ const KIND_WORDS: [Kind, string, string][] = [
 const TOOL_KINDS: Record<string, Kind> = {
   Edit: 'edit', Write: 'edit', NotebookEdit: 'edit', Read: 'read', Grep: 'read', Glob: 'read', Bash: 'command',
   WebSearch: 'search', WebFetch: 'search', Agent: 'agent', Task: 'agent', AskUserQuestion: 'ask',
-  mcp__yah__send: 'yah', mcp__yah__task: 'yah', mcp__yah__ask: 'yah', mcp__yah__role: 'yah',
+  mcp__yah__send: 'yah', mcp__yah__task: 'yah', mcp__yah__ask: 'yah', mcp__yah__role: 'yah', mcp__yah__project: 'yah',
 }
 
 const FROM_YAH = 'Message reçu dans yah'

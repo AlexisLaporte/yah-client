@@ -1145,7 +1145,7 @@ async function memoryView($: any, e: any) {
   )
 }
 
-// Un appel d'un des quatre outils du mod : sa réponse, ou son refus avec la raison (outils.ts).
+// Un appel d'un des outils du mod : sa réponse, ou son refus avec la raison (outils.ts).
 export async function runTool($: any, e: any, tool: ToolName) {
   // Rechargé à chaud, le mod relit d'abord l'identité de la session : avant, elle n'a ni identifiant ni rôle.
   if (!S.isStarted) return { deny: 'Le mod yah redémarre : réessaie dans quelques secondes.' }
@@ -1158,15 +1158,17 @@ export async function runTool($: any, e: any, tool: ToolName) {
 // Les clés que l'appel d'un outil porte à côté de ses paramètres (ToolCallInput).
 const CALL_KEYS = ['tool', 'tool_use_id', 'agentId', 'requestMeta']
 
-// Les quatre outils, tels que yah les donne (GET /tools) : déclarés au démarrage, puis de nouveau quand
+// Les outils, tels que yah les donne (GET /tools) : déclarés au démarrage, puis de nouveau quand
 // yah change leurs consignes. Leurs noms et isDeferred sont écrits ici en toutes lettres : le contrôle du
 // mod veut lire dans ce fichier ce que $.tool.register déclare.
-async function declareTools($: any, tools: Tools) {
+export async function declareTools($: any, tools: Tools) {
   const spec = (name: ToolName) => tools.tools.find(one => one.name === name)!
   await $.tool.register({ name: 'send', isDeferred: false, description: spec('send').description, inputSchema: spec('send').inputSchema })
   await $.tool.register({ name: 'role', isDeferred: false, description: spec('role').description, inputSchema: spec('role').inputSchema })
   await $.tool.register({ name: 'task', isDeferred: false, description: spec('task').description, inputSchema: spec('task').inputSchema })
   await $.tool.register({ name: 'ask', isDeferred: false, description: spec('ask').description, inputSchema: spec('ask').inputSchema })
+  // Un yah plus ancien n'a pas project.
+  if (tools.tools.some(one => one.name === 'project')) await $.tool.register({ name: 'project', isDeferred: false, description: spec('project').description, inputSchema: spec('project').inputSchema })
 }
 
 // Un battement à la fois. Suspendu plus de BEAT_STUCK_MS (un appel qui attendrait
@@ -1295,6 +1297,7 @@ export const register: Register = (on, options) => {
   on('tool.run', { tool: 'mcp__yah__task' as any }, async ($, e: any) => runTool($, e, 'task'))
   on('tool.run', { tool: 'mcp__yah__ask' as any }, async ($, e: any) => runTool($, e, 'ask'))
   on('tool.run', { tool: 'mcp__yah__role' as any }, async ($, e: any) => runTool($, e, 'role'))
+  on('tool.run', { tool: 'mcp__yah__project' as any }, async ($, e: any) => runTool($, e, 'project'))
 
   on('prompt.context', async ($, e, next) => {
     S.contextAt = await $.clock.now()

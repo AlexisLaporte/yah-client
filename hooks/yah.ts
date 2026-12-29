@@ -17,7 +17,7 @@ import { LINK } from './link'
 // yah tient les rôles, les groupes et leurs textes : aucun fichier n'en est la source. Le mod les lit
 // dans un cache privé (store.ts), relevé par GET /texts, /actors et /projects.
 //
-// Les quatre outils des sessions (send, role, task, ask) vivent dans yah : leurs consignes (GET /tools,
+// Les outils des sessions (send, role, task, ask, project) vivent dans yah : leurs consignes (GET /tools,
 // gardées sur le poste dans yah/outils.json), leurs contrôles et leurs réponses (POST /tools/{nom}).
 // Le mod les déclare tels quels et transmet chaque appel (outils.ts).
 //
@@ -1124,11 +1124,11 @@ export function reopenThread($: any, id: number, text: string, options: { idempo
 }
 
 // ---------- Les outils des sessions ----------
-// send, role, task et ask vivent dans yah. GET /tools rend leurs consignes (description, inputSchema) et here,
+// send, role, task, ask et project vivent dans yah. GET /tools rend leurs consignes (description, inputSchema) et here,
 // les paramètres auxquels le mod répond lui-même sur sa machine ; la dernière réponse est gardée sur le poste,
 // pour déclarer les outils quand yah ne répond pas au démarrage. POST /tools/{nom} exécute un appel.
 
-export const TOOL_NAMES = ['send', 'role', 'task', 'ask'] as const
+export const TOOL_NAMES = ['send', 'role', 'task', 'ask', 'project'] as const
 export type ToolName = typeof TOOL_NAMES[number]
 export type ToolDef = { name: ToolName; description: string; inputSchema: Record<string, unknown>; here: string[] }
 export type Tools = { version: string; tools: ToolDef[] }
@@ -1141,16 +1141,21 @@ function toolsPath() {
   return `${dir()}/outils.json`
 }
 
-// Les quatre outils, chacun une fois ; sinon une erreur qui dit ce qui manque.
+// Les outils que le mod connaît, chacun une fois ; sinon une erreur qui dit ce qui manque. project peut manquer : un
+// yah plus ancien ne l'a pas. Un nom que le mod ne connaît pas ne gêne pas les autres : il est laissé de côté (yahTools le dit).
 function toolsOf(raw: any): Tools {
-  const list: any[] = Array.isArray(raw?.tools) ? raw.tools : []
+  const list: any[] = (Array.isArray(raw?.tools) ? raw.tools : []).filter((one: any) => !isUnknownTool(one))
   const isDef = (one: any) => TOOL_NAMES.includes(one?.name) && typeof one.description === 'string' && one.description.trim() !== ''
     && !!one.inputSchema && typeof one.inputSchema === 'object' && Array.isArray(one.here) && one.here.every((name: unknown) => typeof name === 'string')
   const names = list.map(one => one?.name)
-  if (typeof raw?.version !== 'string' || !raw.version || !list.every(isDef) || names.length !== TOOL_NAMES.length || !TOOL_NAMES.every(name => names.includes(name))) {
-    throw new Error(`outils de yah hors forme (il faut version, et ${TOOL_NAMES.join(', ')} une fois chacun) : ${clip(JSON.stringify(raw), 200)}`)
+  if (typeof raw?.version !== 'string' || !raw.version || !list.every(isDef) || new Set(names).size !== names.length || !TOOL_NAMES.every(name => name === 'project' || names.includes(name))) {
+    throw new Error(`outils de yah hors forme (il faut version, et ${TOOL_NAMES.join(', ')} une fois chacun, project si yah l'a) : ${clip(JSON.stringify(raw), 200)}`)
   }
   return { version: raw.version, tools: list.map(one => ({ name: one.name, description: one.description, inputSchema: one.inputSchema, here: one.here })) }
+}
+
+function isUnknownTool(one: any): boolean {
+  return typeof one?.name === 'string' && !TOOL_NAMES.includes(one.name)
 }
 
 // Les outils gardés sur le poste pour ce serveur ; undefined s'il n'y en a pas, ou sans client yah. Au
@@ -1167,6 +1172,8 @@ export async function yahTools($: any): Promise<Tools> {
   const reply = await call($, 'GET', '/tools')
   if (reply.status !== 200) throw new Error(`GET /tools refusé par yah (${reply.status}) : ${detailOf(reply)}`)
   const tools = toolsOf(reply.body)
+  const unknown = (reply.body.tools as any[]).filter(isUnknownTool).map(one => clip(one.name, 40))
+  if (unknown.length) await logOnce($, `yah : outils que cette version du mod ne connaît pas, laissés de côté : ${unknown.join(', ')}`)
   await writeAtomic($, toolsPath(), JSON.stringify({ source: source(), ...tools }))
   return tools
 }

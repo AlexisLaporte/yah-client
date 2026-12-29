@@ -133,6 +133,45 @@ try {
   await pull()
   check('relève : complète, un cache de ce serveur', cache().source.startsWith(relayUrl) && Number.isSafeInteger(cache().seq), cache())
 
+  // ---------- Les outils déclarés : ceux que yah a, et que le mod connaît ----------
+  {
+    const given = ((await as(ROLE, 'GET', '/tools')).body.tools as any[]).map(one => one.name), hasProject = given.includes('project')
+    const registered: any[] = [], base4 = ['send', 'role', 'task', 'ask'], wanted = hasProject ? [...base4, 'project'] : base4
+    $.tool = { register: async (one: any) => { registered.push(one) } }
+    const names = async () => { registered.length = 0; await regMod.declareTools($, await yah.yahTools($)); return registered.map(one => one.name) }
+    check(`outils : ce yah ${hasProject ? 'a project, déclaré' : 'n\'a pas project, les quatre autres sont déclarés'}`, (await names()).join() === wanted.join(), registered.map(one => one.name))
+    check('outils : chacun avec sa consigne', registered.every(one => one.description && one.inputSchema?.type === 'object'), registered)
+    if (hasProject) {
+      const said = await refusal(() => via('project', { action: 'list' }))
+      check('project : l\'appel part à yah, sa réponse revient telle quelle', said.startsWith('project : '), said)
+      const { role } = S
+      S.role = undefined
+      const alone = await refusal(() => via('project', { action: 'list' }))
+      S.role = role
+      check('project, sans rôle : le refus de yah', !!alone && !alone.includes('hors forme'), alone)
+    }
+    // Un yah qui répond autre chose à GET /tools.
+    const real = $.http.fetch
+    const answering = (change: (tools: any[]) => any[]) => { $.http.fetch = async (u: string, o: any) => {
+      const r = await real(u, o)
+      return u.endsWith('/tools') ? { ...r, text: JSON.stringify({ version: 'essai', tools: change(JSON.parse(r.text).tools) }) } : r
+    } }
+    const log = () => fs.existsSync(base + '/errors.log') ? fs.readFileSync(base + '/errors.log', 'utf8') : ''
+    const extra = { name: 'semer', description: 'Semer.', inputSchema: { type: 'object' }, here: [] }
+    answering(tools => [extra, ...tools])
+    check('outils : un nom inconnu n\'empêche pas les autres', (await names()).join() === wanted.join() && (await names()).length === wanted.length, registered.map(one => one.name))
+    check('outils : dit une seule fois, au journal, pas en alerte', log().split('laissés de côté : semer').length === 2 && !toasts.some(one => one.includes('semer')), log())
+    check('outils : la liste gardée se relit', (await yah.savedTools($))?.tools.map((one: any) => one.name).join() === wanted.join())
+    answering(tools => tools.filter(one => one.name !== 'project'))
+    check('outils : un yah sans project, les quatre autres', (await names()).join() === base4.join(), registered.map(one => one.name))
+    for (const [label, change] of [['sans ask', (tools: any[]) => tools.filter(one => one.name !== 'ask')], ['send deux fois', (tools: any[]) => [...tools, tools[0]]]] as const) {
+      answering(change as any)
+      check(`outils : ${label}, refusé`, (await refusal(() => yah.yahTools($))).includes('hors forme'))
+    }
+    $.http.fetch = real
+    await yah.yahTools($)
+  }
+
   // ---------- ask, puis le bandeau : un choix ----------
   const asked = await outils.askTool($, { action: 'ask', subject: 'Publier la 0.78 ?', text: 'On publie ?', options: ['Oui', 'Non'], about: 'pub-078' })
   const qId = num(asked)
