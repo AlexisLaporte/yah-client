@@ -259,7 +259,7 @@ export async function commentThread($: any, id: number, text: string) {
 
 // ---------- La ligne et le rappel ----------
 // Rien n'entre en silence dans le contexte : une ligne, soumise comme un tour quand la session est au
-// repos, annonce les fils nouveaux ; une seule entre deux tours. Ceux qui n'en ouvrent pas (fils.ts, opensTurn)
+// repos, annonce les fils nouveaux ; une seule entre deux tours. Ceux qui n'en ouvrent pas (fils.ts, HOLD_MS)
 // attendent : la ligne suivante les compte, ou ils se joignent au tour que la personne ouvre. Le rappel des tâches (« maintenant » et
 // trois comptes) ne lance jamais de tour : dû après une ouverture, une reprise ou un résumé, il se joint
 // une fois au premier tour qui part pour une autre raison, un message de la personne ou cette ligne.
@@ -267,12 +267,14 @@ export async function commentThread($: any, id: number, text: string) {
 // La session a-t-elle eu son rappel d'ouverture ? Dans son état : un rechargement du mod le garde, un
 // redémarrage (reprise) non.
 const opened = atom({ plugin: 'yah', key: 'opened' } as const, false as boolean, { shape: 'opened-1' })
-const R: { isDue: boolean; isLineOut: boolean } = { isDue: false, isLineOut: false }
+// openedAt : l'heure d'ouverture, tant que la session n'a pas eu de tour.
+const R: { isDue: boolean; isLineOut: boolean; openedAt?: number } = { isDue: false, isLineOut: false }
 
 // Au démarrage (session.start, qui revient à chaque rechargement du mod) : le rappel est dû une fois.
 export async function noteStart($: any) {
   if (await read($, opened)) return
   await update($, opened, () => true)
+  R.openedAt = await $.clock.now()
   R.isDue = true
 }
 
@@ -283,6 +285,7 @@ export function noteCompacted() {
 
 // La fin d'un tour : la ligne soumise a eu son tour ; la suivante peut partir.
 export function noteTurnEnd() {
+  R.openedAt = undefined
   R.isLineOut = false
 }
 
@@ -319,7 +322,7 @@ export async function submitWithNews($: any, text: string) {
 export async function deliverLine($: any) {
   if (S.busy || S.askingSince || S.isOneShot || !S.isStarted || !S.role || R.isLineOut) return
   if (await mailPause($)) return
-  const news = await newsLine($)
+  const news = await newsLine($, 'opening', R.openedAt)
   if (!news) return
   const remind = await takeReminder($)
   R.isLineOut = true

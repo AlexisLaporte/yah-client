@@ -60,6 +60,8 @@ const cfg = home + '/.config/yah/client.json'
 fs.writeFileSync(cfg, JSON.stringify({ url: relayUrl, machine: HERE, token: TOKENS[HERE], workspaceRoot: projects }), { mode: 0o600 })
 fs.chmodSync(cfg, 0o600)
 const toasts: string[] = [], submitted: string[] = []
+// L'heure du poste, avancée le temps de lire la ligne : une session au repos ne dit pas tout, tout de suite.
+let ahead = 0
 const $: any = {
   state: new Map(),
   fs: {
@@ -72,7 +74,7 @@ const $: any = {
     mkdir: async (p: string) => fs.mkdirSync(p, { recursive: true }),
   },
   process: { run: async (argv: string[]) => { const r = spawnSync(argv[0], argv.slice(1), { encoding: 'utf8' }); return { exitCode: r.status, stdout: r.stdout, stderr: r.stderr } } },
-  clock: { now: async () => Date.now(), sleep: async (ms: number) => new Promise(r => setTimeout(r, ms)), after: (ms: number, fn: () => void) => setTimeout(fn, ms) },
+  clock: { now: async () => Date.now() + ahead, sleep: async (ms: number) => new Promise(r => setTimeout(r, ms)), after: (ms: number, fn: () => void) => setTimeout(fn, ms) },
   env: { get: async () => undefined },
   http: { fetch: async (u: string, o: any) => { const r = await fetch(u, { method: o.method, headers: o.headers, body: o.body, redirect: 'manual' }); return { status: r.status, text: await r.text() } } },
   prompt: { submit: async (o: any) => { submitted.push(o.text) } },
@@ -110,6 +112,8 @@ const outils: any = {
   askTool: (_: any, e: any) => timed(`ask ${e.action ?? 'list'}`, () => via('ask', e)),
 }
 const etat: any = { etatText: (_: any, wanted: string) => timed('role etat', () => via('role', { etat: wanted })) }
+const inHalfAnHour = async <T,>(work: () => Promise<T>): Promise<T> => { ahead = 31 * 60_000; try { return await work() } finally { ahead = 0 } }
+const lineLater = () => inHalfAnHour(() => fils.newsLine($))
 const num = (text: string) => Number(/n° (\d+)/.exec(text)?.[1])
 const cachePath = base + '/yah/fils.json'
 const cache = () => JSON.parse(fs.readFileSync(cachePath, 'utf8'))
@@ -238,7 +242,7 @@ try {
   const done = await as(CTO, 'POST', `/threads/${dId}/close`, { status: 'faite', result: 'Fait, commit abc123.' }, { version: ranged.body?.version })
   check('essai cto la range et la clôt', ranged.status === 200 && done.status === 200, { ranged: ranged.status, done })
   await pull()
-  const line = await fils.newsLine($)
+  const line = await lineLater()
   check('ligne : « ta demande … faite par « essai cto » », avec la garde', !!line && line.text.includes('ta demande « Tester la bascule » : faite par « essai cto »') && line.text.includes('pas la personne'), line)
   const read = await outils.sendTool($, { action: 'read', id: dId })
   check('read : le résultat de clôture, encadré', read.includes('Fait, commit abc123.') && read.includes('│'), read)
@@ -265,7 +269,7 @@ try {
   check('essai cto ouvre une demande à essai dev', rec.status === 201, rec)
   const rId = rec.body.id
   await pull()
-  const line2 = await fils.newsLine($)
+  const line2 = await lineLater()
   check('ligne : la demande reçue s\'annonce', !!line2 && line2.text.includes(`n° ${rId}, demande (P2) de « essai cto » : « Coder le vidage »`), line2)
   list = await outils.taskTool($, { action: 'list' })
   const part = (title: string) => new RegExp(`^${title}[^\\n]*:\\n([\\s\\S]*?)(?:\\n\\n|(?![\\s\\S]))`, 'm').exec(list)?.[1] ?? ''
@@ -295,11 +299,11 @@ try {
     }
     const isBack = async (title: string, id: number) => {
       await pull(); await tasks.refreshTasks($)
-      const said = await fils.newsLine($)
+      const said = await lineLater()
       check(`${title} : revenue en maintenant, annoncée`, T.mine.some((x: any) => x.id === id) && !!said?.text.includes(`n° ${id} « ${title} » : ce qu'elle attendait est clos, lis-le puis reprends`), { said, mine: T.mine })
       check(`${title} : elle rouvrirait la session fermée`, threadsMod.wakeCause(ROLE, (await yah.threadHeaders($)).filter((x: any) => x.id === id))?.id === id)
       await fils.noteAnnounced($, { [id]: (await yah.threadHeaders($)).find((x: any) => x.id === id).last.id })
-      check(`${title} : dite une seule fois`, !(await fils.newsLine($))?.text.includes(`n° ${id}`))
+      check(`${title} : dite une seule fois`, !(await lineLater())?.text.includes(`n° ${id}`))
       await outils.taskTool($, { action: 'update', id, status: 'completed', result: 'fait' })
     }
     const asked = num(await outils.sendTool($, { to: CTO, kind: 'demande', subject: 'Livrer la terre', message: 'Quand ?' }))
@@ -315,7 +319,7 @@ try {
     const freed = num(await outils.taskTool($, { action: 'create', subject: 'Reprise de soi-même', when: '2099-01-05', why: 'la salle ouvre ce jour-là' }))
     await outils.taskTool($, { action: 'update', id: freed, when: 'NOW' })
     await pull()
-    check('when NOW : la session ne s\'annonce pas son propre geste', !(await fils.newsLine($))?.text.includes(`n° ${freed}`) && (await thread(freed)).queue === 'now')
+    check('when NOW : la session ne s\'annonce pas son propre geste', !(await lineLater())?.text.includes(`n° ${freed}`) && (await thread(freed)).queue === 'now')
     await outils.taskTool($, { action: 'update', id: freed, status: 'completed', result: 'fait' })
   }
 
@@ -491,16 +495,19 @@ try {
   await pull()
   const c3 = cache()
   check('relève : incrémentale, le nouveau fil et le repère avancé', c3.seq > c2.seq && c3.threads.some((x: any) => x.id === info.body?.id) && c3.fullAt === c2.fullAt, { info, seq: c3.seq })
-  const line3 = await fils.newsLine($)
-  check('ligne : une info s\'annonce', !!line3 && line3.text.includes(`info de « essai cto » : « Pour info »`), line3)
+  check('ligne : une info seule n\'ouvre aucun tour, même une demi-heure après', !(await lineLater())?.text.includes('« Pour info »'))
+  const line3 = await fils.newsLine($, 'joined')
+  check('ligne : elle se joint au tour ouvert par autre chose', !!line3 && line3.text.includes(`info de « essai cto » : « Pour info »`), line3)
   await outils.sendTool($, { action: 'read', ids: [info.body?.id] })
 
   // ---------- Le rappel ----------
+  const answered = Number((await as(ROLE, 'POST', '/threads', { kind: 'demande', to: { actor: CTO }, subject: 'Une réponse à lire', text: 'x' })).body?.id)
+  await as(CTO, 'POST', `/threads/${answered}/messages`, { text: 'Voici.' })
   await pull()
   submitted.length = 0
-  vues.noteTurnEnd(); await vues.noteStart($); await vues.deliverLine($)
+  vues.noteTurnEnd(); await vues.noteStart($); await inHalfAnHour(() => vues.deliverLine($))
   await sleep(100)
-  check('rappel : « maintenant » vide, seuls les fils nouveaux sont annoncés', submitted.length === 1 && !submitted[0].includes('Rappel de tes tâches'), submitted)
+  check('rappel : « maintenant » vide, seuls les fils nouveaux sont annoncés', submitted.length === 1 && submitted[0].includes(`n° ${answered}`) && !submitted[0].includes('Rappel de tes tâches'), submitted)
   await outils.taskTool($, { action: 'create', subject: 'Tâche du rappel' })
   await pull()
   const recalled = threadsMod.viewsOf(ROLE, await yah.threadHeaders($)).now[0]
@@ -530,16 +537,16 @@ try {
   // ---------- Sa propre clôture ne lui est pas annoncée ----------
   const forMe = Number((await as(CTO, 'POST', '/threads', { kind: 'demande', to: { actor: ROLE }, subject: 'À clore par moi', text: 'x' })).body?.id)
   await pull()
-  const firstLine = await fils.newsLine($)
+  const firstLine = await lineLater()
   await firstLine?.note()
   await outils.taskTool($, { action: 'update', id: forMe, status: 'completed', result: 'fait' })
   await pull()
-  const lineAfterClose = await fils.newsLine($)
+  const lineAfterClose = await lineLater()
   check('ligne : sa propre clôture ne lui est pas annoncée', !lineAfterClose || !lineAfterClose.text.includes(`n° ${forMe}`), lineAfterClose)
   const reopened = await as(CTO, 'POST', `/threads/${forMe}/reopen`, { text: 'Pas fini : une suite ?' })
   check('essai cto rouvre le fil', reopened.status === 200, reopened)
   await pull()
-  const lineAfterReply = await fils.newsLine($)
+  const lineAfterReply = await lineLater()
   check('ligne : le fil revient s\'il bouge encore, par un autre', !!lineAfterReply && lineAfterReply.text.includes(`n° ${forMe}`), lineAfterReply)
 
   // ---------- Un message d'un autre, pas lu, puis le sien ----------
@@ -547,10 +554,10 @@ try {
   await as(CTO, 'POST', `/threads/${forMe}/messages`, { text: 'Une précision.' })
   await outils.sendTool($, { reply_to: forMe, message: 'Je m\'en occupe.' })
   await pull()
-  const masked = await fils.newsLine($)
+  const masked = await lineLater()
   check('ligne : le message d\'un autre, caché par le sien, est annoncé', !!masked && new RegExp(`n° ${forMe}, \\d messages? non lus? sur`).test(masked.text), masked?.text)
   await masked?.note()
-  check('ligne : une seule fois', !(await fils.newsLine($))?.text.includes(`n° ${forMe}`))
+  check('ligne : une seule fois', !(await lineLater())?.text.includes(`n° ${forMe}`))
 
   // ---------- Un numéro que le cache du poste n'a pas encore ----------
   const notCached = Number((await as(CTO, 'POST', '/threads', { kind: 'demande', to: { actor: ROLE }, subject: 'Pas encore relevée', text: 'x' })).body?.id)
@@ -586,7 +593,7 @@ try {
   await pull()
   t = await thread(pre)
   check('archivage : la demande ouverte qu\'il portait est abandonnée', t?.status === 'abandonnee', t?.messages?.at(-1))
-  const line4 = await fils.newsLine($)
+  const line4 = await lineLater()
   check('archivage : son auteur la retrouve, annoncée', !!line4 && line4.text.includes('ta demande « Avant l\'archivage » : abandonnée'), line4)
   list = await outils.taskTool($, { action: 'list' })
   check('archivage : elle quitte J\'attends', !new RegExp(`J'attends :[\\s\\S]*n° ${pre} `).test(list), list)

@@ -8,7 +8,7 @@ import type { Session } from './poste.mts'
 import { serve } from './yah-simule.mts'
 
 const ME = 'essai dev', OTHER = 'chief alpha', THIRD = 'essai ops', HER = 'personne'
-type Said = { id: number; author: string | null; kind: string; channel: string }
+type Said = { id: number; author: string | null; kind: string; channel: string; at?: number }
 type Fil = { id: number; kind: 'info' | 'demande'; assignee: string | null; messages: Said[]; upTo: Record<string, number>; more: any }
 let id = 100, asked = 0, rules: any, isDown = false, isOld = false
 let fils: Fil[] = []
@@ -23,7 +23,7 @@ const open = (author: string, assignee: string | null, others: string[] = [], mo
 const reads = (one: Fil, who = ME) => { one.upTo[who] = one.messages.at(-1)!.id }
 const header = (one: Fil) => ({ id: one.id, seq: id, version: 1, kind: one.kind, subject: `essai ${one.id}`, author: one.messages[0]!.author, channel: 'session', to: { actor: one.assignee ?? ME }, assignee: one.assignee,
   status: one.assignee ? 'ouverte' : null, queue: one.assignee ? 'now' : null, rank: one.id, starred: false, priority: null, blocking: false, due: null, reminders: [], returnsOn: null, urgency: 'low', ref: null, owner: null, options: null, about: null, task: null,
-  at: 1, changedAt: 1, closedAt: null, last: { ...one.messages.at(-1)!, at: 1 },
+  at: 1, changedAt: 1, closedAt: null, last: { at: 1, ...one.messages.at(-1)! },
   readers: Object.entries(one.upTo).map(([actor, upTo]) => ({ actor, upTo, unread: one.messages.filter(said => said.id > upTo && said.author !== actor).length })), ...one.more })
 const at = poste(process.env.BENCH_HOME!, 'ici', (method, path, body, headers) => {
   if (path === '/preferences') return isOld ? { status: 404, body: { detail: 'Not Found' } } : { status: 200, body: { version: 1, rules: { restMinutes: 10, ...rules } } }
@@ -142,6 +142,64 @@ await run(async () => {
     const one = open(OTHER, ME, [], more); reads(one); say(one, ...(last as [string | null, string, string])); put(); await rest(me)
     check(`${label} : un tour`, me.turns.length === 1, me.turns)
   }
+
+  // ---------- Quand : tout de suite, à deux minutes, à trente ----------
+  // Un message daté de maintenant, une session au repos : après combien de temps le tour s'ouvre-t-il ?
+  const MIN = 60_000
+  const dated = (one: Fil) => { one.messages.at(-1)!.at = Date.now() + clock.late; return one }
+  const after = async (who: Engine, ms: number) => { clock.late += ms; await who.vues.deliverLine(who.one.$); return who.turns.length }
+  const answer = (more: any = {}, kind = 'message') => { const one = open(ME, OTHER, [], more); say(one, OTHER, kind); return dated(one) }
+  const told = (more: any, author: string | null, kind: string, channel: string) => { const one = open(OTHER, ME, [], more); reads(one); say(one, author, kind, channel); return dated(one) }
+  const closed = { status: 'faite', queue: null }
+  const TIMES: [string, () => Fil, number][] = [
+    ['la personne écrit dans une demande', () => told({}, HER, 'message', 'page'), 0],
+    ['la personne écrit dans une demande en plus tard', () => told({ queue: 'later' }, HER, 'message', 'page'), 0],
+    ['la personne répond à sa question', () => { const one = open(ME, HER, [], closed); say(one, HER, 'faite', 'page'); return dated(one) }, 0],
+    ['une demande P1', () => dated(open(OTHER, ME, [], { priority: 'P1' })), 0],
+    ['une demande bloquante', () => dated(open(OTHER, ME, [], { blocking: true })), 0],
+    ['la réponse à sa demande bloquante', () => answer({ blocking: true }), 0],
+    ['une demande neuve', () => dated(open(OTHER, ME)), 2],
+    ['une demande passée à lui', () => told({}, OTHER, 'passee', 'session'), 2],
+    ['une demande rouverte', () => told({}, OTHER, 'rouverte', 'session'), 2],
+    ['un message sur une demande en maintenant', () => told({}, OTHER, 'message', 'session'), 2],
+    ['un rappel', () => told({}, null, 'rangee', 'rappel'), 2],
+    ['une étape, ou ce qu\'elle attendait', () => told({}, null, 'rangee', 'etapes'), 2],
+    ['une réponse que rien ne disait attendue', () => answer(), 30],
+    ['la clôture de sa demande', () => answer(closed, 'faite'), 30],
+    ['un message sur une demande en plus tard', () => told({ queue: 'later' }, OTHER, 'message', 'session'), 30],
+    ['une info', () => dated(open(OTHER, null)), Infinity],
+    ['un message sur une demande seulement suivie', () => { const one = open(OTHER, THIRD, [ME]); reads(one); say(one, THIRD); return dated(one) }, Infinity],
+  ]
+  for (const [label, make, delay] of TIMES) {
+    me = await fresh(); make(); put()
+    const early = delay === 0 ? 0 : await after(me, (delay === Infinity ? 24 * 60 : delay === 30 ? 29 : 1.5) * MIN)
+    const late = await after(me, delay === 0 ? 0 : 2 * MIN)
+    check(`${label} : ${delay === 0 ? 'tout de suite' : delay === Infinity ? 'aucun tour, même un jour après' : `à ${delay} minutes, pas avant`}`, early === 0 && late === (delay === Infinity ? 0 : 1), { early, late })
+  }
+  me = await fresh()
+  const calm = dated(open(OTHER, ME)); put(); await after(me, MIN)
+  const nextOne = dated(open(OTHER, ME)); say(calm, OTHER); dated(calm); put()
+  check('deux arrivées à une minute d\'écart : rien encore', await after(me, 0.9 * MIN) === 0)
+  check('à deux minutes de la première, un seul tour pour les deux', await after(me, 0.2 * MIN) === 1 && has(me.turns[0], calm, nextOne), me.turns)
+  me = await fresh()
+  const slow = dated(open(OTHER, ME)), reply = answer(); put(); await after(me, 0.5 * MIN)
+  const urgent = dated(open(OTHER, ME, [], { priority: 'P1' })); put()
+  check('une P1 au milieu : tout part avec elle, aussitôt', await after(me, 0) === 1 && has(me.turns[0], slow, reply, urgent), me.turns)
+  me = await fresh()
+  const waits = answer(); put(); await after(me, MIN)
+  beside = await types(me)
+  check('une réponse non attendue se joint au texte tapé, puis n\'ouvre rien', beside.length === 1 && has(beside[0], waits) && await after(me, 60 * MIN) === 0, { beside, turns: me.turns })
+  say(waits, OTHER); dated(waits); put()
+  check('un message de plus, après l\'annonce : son délai repart', await after(me, 29 * MIN) === 0 && await after(me, 2 * MIN) === 1, me.turns)
+  me = await fresh()
+  const justClosed = open(OTHER, ME, [], { ...closed, priority: 'P1' }); say(justClosed, OTHER); say(justClosed, OTHER); say(justClosed, ME, "faite"); dated(justClosed); put()
+  check('une demande P1 qu\'il vient de clore, avec du non lu : pas de tour aussitôt', await after(me, 29 * MIN) === 0, me.turns)
+  me = await fresh()
+  const woke = answer(closed, 'faite'); put(); clock.late += 1_000
+  await me.vues.noteStart(me.one.$)
+  check('une session rouverte lit tout de suite ce qui l\'a rouverte', await after(me, 0) === 1 && has(me.turns[0], woke), me.turns)
+  me.vues.noteTurnEnd(); answer(); put()
+  check('après ce tour, le délai vaut de nouveau', await after(me, MIN) === 1, me.turns)
 
   me = await fresh(); wakes(true)
   open(OTHER, null); put(); await rest(me)

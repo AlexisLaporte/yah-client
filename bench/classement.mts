@@ -78,6 +78,14 @@ const CASES: Record<string, [boolean, H]> = {
   info: [false, demand('info', { kind: 'info', status: null, queue: null, assignee: null })],
   close: [false, demand('close', { status: 'faite', queue: null }, 'précisée')],
   tapee: [false, demand('tapee', { channel: 'invite', author: 'la personne' }, 'lue')],
+  personneplustard: [true, ((h: H) => ({ ...h, last: { ...h.last, id: h.id + 1, author: 'personne' } }))(demand('personneplustard', { queue: 'later' }, 'précisée'))],
+  passee: [true, ((h: H) => ({ ...h, last: { ...h.last, id: h.id + 1, kind: 'passee', author: 'autre' } }))(demand('passee', {}, 'précisée'))],
+  rouverte: [true, ((h: H) => ({ ...h, last: { ...h.last, id: h.id + 1, kind: 'rouverte', author: 'autre' } }))(demand('rouverte', {}, 'précisée'))],
+  attentefinie: [true, rangee(demand('attentefinie', {}, 'précisée'), null, 'etapes')],
+  personne: [true, ((h: H) => ({ ...h, last: { ...h.last, id: h.id + 1, author: 'personne' } }))(demand('personne', {}, 'précisée'))],
+  rangeeplustard: [false, rangee(demand('rangeeplustard', { queue: 'later' }, 'précisée'), 'autre', 'session')],
+  avisclose: [false, rangee(demand('avisclose', { status: 'faite', queue: null }, 'précisée'), null, 'etapes')],
+  cloturerecue: [true, ((h: H) => ({ ...h, last: { ...h.last, id: h.id + 1, kind: 'faite', author: 'porteur' } }))(demand('porteur', { author: 'cloturerecue', status: 'faite', queue: null, readers: [{ actor: 'cloturerecue', upTo: 1, unread: 1 }] }))],
   reponse: [true, demand('porteur', { author: 'reponse', readers: [{ actor: 'reponse', upTo: 1, unread: 1 }] })],
   reponselue: [false, demand('porteur', { author: 'reponselue', readers: [{ actor: 'reponselue', upTo: 9e9, unread: 0 }] })],
   archive: [false, demand('archive')],
@@ -225,9 +233,12 @@ const ended = rangee({ ...whole, id: whole.id + 5, steps: [step(1, 'ops', 'faite
 check('annonce : une étape démarre', fils.lineOf(started, 'moi') === `n° ${started.id}, étape « Poser les vitres » : à toi maintenant`, fils.lineOf(started, 'moi'))
 const freed = rangee(demand('moi', { subject: 'Planter les fraisiers', partOf: null, steps: [] }, 'précisée'), null, 'etapes')
 check('annonce : ce qu\'elle attendait est clos', fils.lineOf(freed, 'moi') === `n° ${freed.id} « Planter les fraisiers » : ce qu'elle attendait est clos, lis-le puis reprends`, fils.lineOf(freed, 'moi'))
-check('annonce : l\'ensemble avance', fils.lineOf(ended, 'moi') === `n° ${ended.id}, étapes de « Ouvrir la serre » : 2 sur 3 closes`, fils.lineOf(ended, 'moi'))
-putThreads([{ ...ended, channel: 'invite' }])
-check('annonce : aussi pour une demande tapée, sans appel à yah', (await fils.newsLine($))?.text.includes('2 sur 3 closes'))
+check('annonce : un mot de yah sur l\'ensemble, sans raison donnée : pas de compte', fils.lineOf(ended, 'moi') === `n° ${ended.id}, étapes de « Ouvrir la serre » : yah signale quelque chose`, fils.lineOf(ended, 'moi'))
+const saying = (why?: string, steps = ended.steps) => fils.lineOf({ ...ended, steps, last: { ...ended.last, why } }, 'moi')
+check('annonce : toutes closes, le compte', saying(undefined, ended.steps.map((one: H) => ({ ...one, status: 'faite' }))).endsWith(': 3 sur 3 closes'), saying())
+check('annonce : la raison que donne yah', saying('late').endsWith('« Ouvrir la serre » : une étape est en retard') && saying('blocked').endsWith(': une étape abandonnée en bloque une autre') && saying('awaited').includes('ce qu\'elle attendait est clos'), saying('late'))
+putThreads([{ ...ended, channel: 'invite', last: { ...ended.last, at: now - 3 * 60_000 } }])
+check('annonce : aussi pour une demande tapée, sans appel à yah', (await fils.newsLine($))?.text.includes('étapes de « Ouvrir la serre »'))
 
 const { goPrompt } = await import(M + '/go')
 check('/go : nouvelle consigne', goPrompt('').includes('NOW est la réponse normale') && goPrompt('').includes('(why)') && goPrompt('').includes('donne son numéro (update, when), elle revient seule') && !/waiting_for|starts_after|queue/.test(goPrompt('')))

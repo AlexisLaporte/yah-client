@@ -1,3 +1,4 @@
+import { isStepsNote } from './steps'
 import type { Urgency } from './urgency'
 import { NAME_MAX, key, oneLine } from './util'
 
@@ -18,8 +19,10 @@ export type MessageKind = 'message' | 'passee' | 'rangee' | 'faite' | 'abandonne
 export type To = { actor: string } | { group: string } | { all: true }
 
 // Le dernier message d'un fil, et pour chaque participant son dernier lu et ce qui reste à lire.
-// isNudge : une relance de yah (isNudge, plus bas) ; absent d'un yah plus ancien.
-export type Last = { id: number; kind: MessageKind; author: string | null; channel: Channel; at: number; isNudge?: boolean }
+// isNudge : une relance de yah (isNudge, plus bas). why : pourquoi yah écrit sur les étapes d'une demande. Absents d'un yah
+// plus ancien.
+export type StepsWhy = 'awaited' | 'late' | 'blocked'
+export type Last = { id: number; kind: MessageKind; author: string | null; channel: Channel; at: number; isNudge?: boolean; why?: StepsWhy }
 export type Reader = { actor: string; upTo: number; unread: number }
 
 // Une étape d'une demande découpée, telle que l'en-tête de son ensemble la donne ; startsAfter : l'étape qu'elle attend.
@@ -179,19 +182,49 @@ export function wakeOrder(a: Header, b: Header): number {
   return Number(b.blocking) - Number(a.blocking) || (RANK[a.priority ?? ''] ?? 4) - (RANK[b.priority ?? ''] ?? 4) || a.at - b.at || a.id - b.id
 }
 
+// Ce que vaut, pour cet acteur, ce qu'il n'a pas lu d'un fil. now : tout de suite (la personne ; P1 ; bloquant). soon : attendu
+// (une demande qu'il porte et doit faire maintenant, une étape, ce qu'elle attendait, un rappel, une relance), livré avec ce
+// qui le suit de près. later : le reste de ses demandes, une réponse que rien ne disait attendue ; au prochain tour, ou groupé.
+// never : une info, ou une demande qu'il ne fait que suivre ; au prochain tour.
+// undefined : l'en-tête ne dit pas l'auteur de chaque message non lu, et l'un d'eux peut être de la personne ; isHers le dit.
+export type Press = 'now' | 'soon' | 'later' | 'never'
+export function pressOf(one: Header, actor: string, isHers?: boolean): Press | undefined {
+  const wanted = key(actor)
+  const { upTo = 0, unread = 0 } = readerOf(one, wanted) ?? {}
+  const isOwnLast = same(lastAuthor(one), wanted)
+  const isOpeningNew = one.id > upTo && !same(one.author, wanted)
+  const isLastNew = (one.last?.id ?? 0) > Math.max(upTo, one.id) && !isOwnLast
+  if (isHers || (isOpeningNew && one.author === PERSON) || (isLastNew && lastAuthor(one) === PERSON)) return 'now'
+  const press = pressOfKind(one, wanted, isOwnLast)
+  if (press === 'now' || press === 'soon' || isHers === false) return press
+  const hidden = unread - Number(isOpeningNew) - Number(isLastNew)
+  return hidden > 0 && one.readers.some(reader => reader.actor === PERSON) ? undefined : press
+}
+
+function pressOfKind(one: Header, wanted: string, isOwnLast: boolean): Press {
+  const isCarrier = same(one.assignee, wanted)
+  if (one.kind !== 'demande' || !(isCarrier || same(one.author, wanted))) return 'never'
+  // Il vient de la clore : ce qu'il n'y avait pas lu ne presse plus.
+  if (one.status !== 'ouverte' && isOwnLast) return 'later'
+  if (one.priority === 'P1' || one.blocking) return 'now'
+  return isRecall(one) || isStepsNote(one) || (isCarrier && one.status === 'ouverte' && (one.queue === 'now' || isUnsorted(one))) ? 'soon' : 'later'
+}
+
 // Ce qui rouvre une session arrêtée de cet acteur : du non-lu sur une demande ouverte qu'il porte, hors de
-// « plus tard » (elle vient d'arriver, est passée, rouverte, précisée, ou son rappel est venu à son jour), une
-// demande sans file (un yah plus ancien), ou un message (ou une clôture) non lu sur l'une de ses demandes
-// chez un autre (J'attends) ; jamais une info, ni une relance, qui s'adresse à une session ouverte. Rend le fil qui passe en tête, ou undefined.
+// « plus tard » (elle vient d'arriver, est passée, rouverte, précisée, ou son rappel est venu à son jour) ou en « plus
+// tard » quand la personne vient d'y écrire, une demande sans file (un yah plus ancien), ou un message (ou une clôture) non
+// lu sur l'une de ses demandes chez un autre (J'attends), attendu ou non ; jamais une info, ni une relance, qui s'adresse à
+// une session ouverte. Rend le fil qui passe en tête, ou undefined.
 export function wakeCause(actor: string, headers: Iterable<Header>): Header | undefined {
   const wanted = key(actor)
   const causes: Header[] = []
   for (const one of headers) {
     if (one.kind !== 'demande') continue
     const isCarrier = same(one.assignee, wanted)
-    const isUnreadHere = one.status === 'ouverte' && one.queue !== 'later' && unreadBy(one, wanted) > 0 && !isOnlyNudged(one, wanted)
+    const isUnread = unreadBy(one, wanted) > 0
+    const isUnreadHere = one.status === 'ouverte' && isUnread && !isOnlyNudged(one, wanted) && (one.queue !== 'later' || lastAuthor(one) === PERSON)
     if (isCarrier && (isUnsorted(one) || isUnreadHere)) causes.push(one)
-    else if (same(one.author, wanted) && !isCarrier && unreadBy(one, wanted) > 0) causes.push(one)
+    else if (same(one.author, wanted) && !isCarrier && isUnread) causes.push(one)
   }
   return causes.sort(wakeOrder)[0]
 }

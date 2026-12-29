@@ -1,9 +1,9 @@
 import { atom, read, update } from 'claude-code'
 import { S } from './state'
-import { closedText, isStepsNote } from './steps'
-import { isNudge, isOnlyNudged, isRecall, lastAuthor, newsOf, readerOf } from './threads'
+import { closedText, isClosedStep, isStepsNote } from './steps'
+import { isNudge, isOnlyNudged, isRecall, lastAuthor, newsOf, pressOf, readerOf, wakeCause } from './threads'
 import { shortDay } from './urgency'
-import type { Header } from './threads'
+import type { Header, Press } from './threads'
 import { PERSON, infoWakes, threadHeaders, yahThreads } from './yah'
 import { NAME_MAX, SUBJECT_MAX, key, oneLine } from './util'
 
@@ -12,8 +12,8 @@ import { NAME_MAX, SUBJECT_MAX, key, oneLine } from './util'
 // tour quand la session est au repos (une seule entre deux tours, qui compte ceux arrivés pendant le
 // tour) ; son corps n'entre qu'à la lecture (outil read), qui pose l'accusé. La ligne n'est pas une
 // lecture : perdue, le fil reste en Nouvelles et revient dans la ligne suivante.
-// Tout n'ouvre pas un tour : ce qui ne demande rien au rôle (opensTurn) attend le prochain, quelle qu'en soit la
-// cause, et s'y joint.
+// Tout n'ouvre pas un tour, ni tout de suite (pressOf, HOLD_MS) : ce qui n'est pas attendu se joint au prochain, quelle
+// qu'en soit la cause, ou part groupé.
 
 export const LINE_HEAD = /^✉ /
 // Le texte d'un tour que cette ligne ouvre : Claude Code la met sous le nom du mod.
@@ -73,20 +73,6 @@ function isOwn(one: Header, role: string) {
   return author !== null && key(author) === key(role)
 }
 
-// Ce fil ouvre-t-il un tour à lui seul ? Une demande, pour son porteur et son auteur ; un rappel, une étape ; et tout ce que
-// la personne a écrit, où que ce soit. Une info, ou un message dans une demande que le rôle ne fait que suivre : non.
-// undefined : l'en-tête ne dit pas l'auteur de chaque message non lu, et l'un d'eux peut être d'elle.
-function opensTurn(one: Header, role: string): boolean | undefined {
-  const isMine = (name: string | null) => !!name && key(name) === key(role)
-  if (isRecall(one) || isStepsNote(one) || (one.kind === 'demande' && (isMine(one.assignee) || isMine(one.author)))) return true
-  const { upTo, unread } = toldOf(one, role)
-  const isOpeningNew = one.id > upTo && !isMine(one.author)
-  const isLastNew = lastId(one) > Math.max(upTo, one.id) && !isOwn(one, role)
-  if ((isOpeningNew && one.author === PERSON) || (isLastNew && lastAuthor(one) === PERSON)) return true
-  const hidden = unread - Number(isOpeningNew) - Number(isLastNew)
-  return hidden > 0 && one.readers.some(reader => reader.actor === PERSON) ? undefined : false
-}
-
 // Pour les fils dont l'en-tête ne suffit pas : a-t-elle écrit un des messages non lus ? Demandé une fois à yah par
 // mouvement du fil ; sans réponse, le tour s'ouvre.
 const byPerson = new Map<number, { last: number; isHers: boolean }>()
@@ -99,25 +85,44 @@ async function askWhoWrote($: any, unsure: Header[], role: string) {
   }
 }
 
-// Les fils nouveaux, triés : ceux qui ouvrent un tour, et ceux qui attendent le prochain. Le réglage infoWakes de la
-// personne (yah) les fait tous ouvrir. isAsking : yah peut être interrogé ; sinon, ce qui reste à savoir n'est dans aucun des deux.
-async function sorted($: any, fresh: Header[], role: string, isAsking: boolean): Promise<{ opening: Header[]; quiet: Header[] }> {
-  if (await infoWakes($)) return { opening: fresh, quiet: [] }
-  const unsure = fresh.filter(one => opensTurn(one, role) === undefined)
+// Ce que vaut chaque fil nouveau (threads.ts, pressOf). isAsking : yah peut être interrogé ; sinon, ce qui reste à savoir est
+// undefined. Le réglage infoWakes de la personne (yah) fait ouvrir un tour à tous.
+async function pressesOf($: any, fresh: Header[], role: string, isAsking: boolean): Promise<Map<number, Press | undefined>> {
+  const isWaking = await infoWakes($)
+  const unsure = fresh.filter(one => pressOf(one, role) === undefined)
   const isKnown = !isAsking || !unsure.length || (await askWhoWrote($, unsure, role).then(() => true, () => false))
-  const isOpening = (one: Header) => {
+  return new Map(fresh.map(one => {
     const known = byPerson.get(one.id)
-    return opensTurn(one, role) ?? (known?.last === lastId(one) ? known.isHers : isKnown ? undefined : true)
-  }
-  return { opening: fresh.filter(one => isOpening(one) === true), quiet: fresh.filter(one => isOpening(one) === false) }
+    const press = pressOf(one, role, known?.last === lastId(one) ? known.isHers : undefined) ?? (isKnown ? undefined : 'now')
+    return [one.id, isWaking && (press === 'later' || press === 'never') ? 'soon' : press] as const
+  }))
+}
+
+// Combien attend, à une session au repos, ce qui n'est pas à dire tout de suite, depuis le premier arrivé : ce qui est
+// attendu, le temps que le suivant arrive ; le reste, pour ne faire qu'un tour. Ce qui n'ouvre pas de tour n'a pas de délai.
+const HOLD_MS: Partial<Record<Press, number>> = { now: 0, soon: 2 * 60_000, later: 30 * 60_000 }
+
+// Depuis quand chaque fil nouveau attend d'être dit (fil:dernier message lu ou annoncé → heure) : un message de plus n'y
+// change rien, une lecture ou une annonce le remet à zéro. Dans l'état de la session.
+const waitingSince = atom({ plugin: 'yah', key: 'waitingSince' } as const, {} as Record<string, number>, { shape: 'waiting-since-1' })
+
+async function sinceOf($: any, moved: Header[], role: string, told: Record<string, number>): Promise<Map<number, number>> {
+  const now = await $.clock.now(), known = await read($, waitingSince) as Record<string, number>
+  const mark = (one: Header) => `${one.id}:${Math.max(readerOf(one, role)?.upTo ?? 0, told[String(one.id)] ?? 0)}`
+  const since = Object.fromEntries(moved.map(one => [mark(one), known[mark(one)] ?? Math.min(one.last?.at ?? one.at, now)]))
+  if (JSON.stringify(since) !== JSON.stringify(known)) await update($, waitingSince, () => since)
+  return new Map(moved.map(one => [one.id, since[mark(one)]!]))
 }
 
 // Un mot de yah sur une demande qui avance seule : une étape démarre, un ensemble avance, ou ce qu'une demande à part
 // attendait (une autre demande, une question à la personne) est clos.
 function stepsNoteText(one: Header, subject: string): string {
   if (one.partOf) return `n° ${one.id}, étape « ${subject} » : à toi maintenant`
-  if (one.steps?.length) return `n° ${one.id}, étapes de « ${subject} » : ${closedText(one.steps)}`
-  return `n° ${one.id} « ${subject} » : ce qu'elle attendait est clos, lis-le puis reprends`
+  const why = one.last?.why
+  if (!one.steps?.length || why === 'awaited') return `n° ${one.id} « ${subject} » : ce qu'elle attendait est clos, lis-le puis reprends`
+  const said = why === 'late' ? 'une étape est en retard' : why === 'blocked' ? 'une étape abandonnée en bloque une autre'
+    : one.steps.every(isClosedStep) ? closedText(one.steps) : 'yah signale quelque chose'
+  return `n° ${one.id}, étapes de « ${subject} » : ${said}`
 }
 
 // Ce qui se dit d'un fil dans la ligne : sa sorte, qui l'a fait bouger, et son sujet. arranged : ce qu'un
@@ -150,9 +155,10 @@ export function lineOf(one: Header, role: string, arranged?: string) {
 
 // La ligne des fils nouveaux de ce rôle, et ce qu'elle annonce ; undefined si rien de neuf. Une demande
 // que la personne a tapée à l'invite (canal invite) n'est jamais annoncée : elle est le tour lui-même ; sauf quand ses étapes avancent.
-// how « opening » : la ligne qui ouvre un tour, avec tout ce qui est nouveau, s'il y a de quoi l'ouvrir. « joined » : celle qui se
-// joint à un tour ouvert par autre chose, avec ce qui n'en ouvre pas ; sans appel à yah, le message de la personne l'attend.
-export async function newsLine($: any, how: 'opening' | 'joined' = 'opening'): Promise<{ text: string; note: () => Promise<void> } | undefined> {
+// how « opening » : la ligne qui ouvre un tour, avec tout ce qui est nouveau, s'il y a de quoi l'ouvrir maintenant. « joined » : celle
+// qui se joint à un tour ouvert par autre chose, avec ce qui n'est ni pressé ni attendu ; sans appel à yah, le message de la personne l'attend.
+// openedAt : la session vient de s'ouvrir, à cette heure, et n'a pas eu de tour ; ce qui l'a rouverte (wakeCause) n'attend pas.
+export async function newsLine($: any, how: 'opening' | 'joined' = 'opening', openedAt?: number): Promise<{ text: string; note: () => Promise<void> } | undefined> {
   const role = S.role
   if (!role) return undefined
   const headers = await threadHeaders($)
@@ -171,9 +177,14 @@ export async function newsLine($: any, how: 'opening' | 'joined' = 'opening'): P
   // Ce qui est déjà dit garde son compte de non lus, pour le message que le rôle y écrira peut-être sans lire.
   const said = news.filter(one => !isFresh(one) && (isMoved(one) || hasUntold(one, role, told[String(one.id)])))
   if (said.length) await noteTold($, said, role)
+  const since = await sinceOf($, moved, role, known)
   if (!moved.length) return undefined
-  const { opening, quiet } = await sorted($, moved, role, how === 'opening')
-  const fresh = how === 'joined' ? quiet : opening.length ? moved : []
+  const presses = await pressesOf($, moved, role, how === 'opening')
+  const now = await $.clock.now()
+  const isRipe = moved.some(one => now - since.get(one.id)! >= (HOLD_MS[presses.get(one.id) ?? 'never'] ?? Infinity))
+    || (openedAt !== undefined && !!wakeCause(role, moved.filter(one => (one.last?.at ?? one.at) <= openedAt)))
+  const isQuiet = (one: Header) => ['later', 'never'].includes(presses.get(one.id) ?? '')
+  const fresh = how === 'joined' ? moved.filter(isQuiet) : isRipe ? moved : []
   if (!fresh.length) return undefined
   const isFromSession = fresh.some(one => lastAuthor(one) !== PERSON && !isRecall(one) && !(isStepsNote(one) && !one.partOf))
   const guard = isFromSession ? ` (ceux des autres sessions : ${GUARD})` : ''
