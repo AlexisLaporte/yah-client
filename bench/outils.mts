@@ -686,7 +686,10 @@ if (fs.existsSync(M + '/copies.ts')) {
   })
   $.process.hookEnv = async () => ({ CLAUDE_PLUGIN_ROOT: process.env.BENCH_MOD! })
   fs.mkdirSync(base + '/sessions', { recursive: true })
-  fs.writeFileSync(`${base}/sessions/${S.sid}.json`, JSON.stringify({ sid: S.sid, role: ROLE, name: 'essai', cwd: projects + '/essai', profile: 'default', transcript: '', busy: false, at: Date.now(), busyAt: Date.now(), pid: process.pid, term: { place: 'essai', window: 'essai', order: 0, visible: true } }))
+  // Deux sessions au repos : l'une attend un réveil, l'autre un travail de fond.
+  const awaits = { kind: 'wakeup', since: Date.now(), until: Date.now() + 600_000 }, working = randomUUID()
+  fs.writeFileSync(`${base}/sessions/${working}.json`, JSON.stringify({ sid: working, role: '', name: 'essai fond', cwd: projects + '/essai', profile: 'default', transcript: '', busy: false, at: Date.now(), busyAt: Date.now(), awaits: { kind: 'work', since: awaits.since }, pid: process.pid }))
+  fs.writeFileSync(`${base}/sessions/${S.sid}.json`, JSON.stringify({ sid: S.sid, role: ROLE, name: 'essai', cwd: projects + '/essai', profile: 'default', transcript: '', busy: false, at: Date.now(), busyAt: Date.now(), awaits, pid: process.pid, term: { place: 'essai', window: 'essai', order: 0, visible: true } }))
   fs.rmSync(base + '/yah/leader.json', { force: true })
   for (let i = 0; i < 3 && sessionPuts.length === 0; i++) { await yah.yahBeat($, Date.now()); await sleep(200) }
   const refused = sessionPuts.filter(one => one.status >= 300)
@@ -697,6 +700,8 @@ if (fs.existsSync(M + '/copies.ts')) {
   const all = await as(ROLE, 'GET', '/sessions')
   const mine = (all.body?.machines ?? []).flatMap((m: any) => m.sessions ?? []).find((s: any) => s.sid === S.sid)
   check('sessions : yah tient la session publiée', !!mine, { listed: listed.status, all: all.status })
+  const other = (all.body?.machines ?? []).flatMap((m: any) => m.sessions ?? []).find((s: any) => s.sid === working)
+  check('sessions : yah tient ce que chacune attend', mine?.awaits?.kind === 'wakeup' && mine.awaits.until === awaits.until && other?.awaits?.kind === 'work', [mine?.awaits, other?.awaits])
   const kept = base + '/yah/reglages.json'
   for (let i = 0; i < 50 && !fs.existsSync(kept); i++) await sleep(100)
   const asRead = await as(ROLE, 'GET', '/preferences')

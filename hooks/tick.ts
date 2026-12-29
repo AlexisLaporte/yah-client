@@ -3,6 +3,7 @@ import { measureMemory } from './memory'
 import { refreshDirectory } from './directory'
 import { adoptSession, nameAfterRole, renameWhenFree, retryForkRole, syncGroup } from './identity'
 import { chime } from './chime'
+import { checkAwaits } from './awaits'
 import { closeEntry, followState, wakeMarkPath, writeEntry } from './registry'
 import { refreshLink } from './link'
 import { copiesBeat } from './copies'
@@ -93,6 +94,8 @@ async function tickSteps($: any) {
   await followState($)
   await renameWhenFree($, now)
   await chime($, now)
+  await step($, 'checkAwaits')
+  await checkAwaits($).catch((err: any) => tellOnce($, `session, ${err?.message ?? err}`))
   await step($, 'writeEntry')
   await refreshLink($)
   await writeEntry($)

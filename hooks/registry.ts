@@ -103,6 +103,7 @@ function entryNow(now: number, mod: string, last: LastTurn): Omit<Entry, 'at'> {
     sid: S.sid, name: S.name, role: S.role, roleAt: S.roleAt, leftGroup: S.leftGroup, group: S.group, cwd: S.cwd,
     profile: last.profile, transcript: S.transcript, term: S.term, busy: S.busy,
     ...waitingOf(),
+    awaits: S.busy ? undefined : S.awaits,
     isBackground: S.isBackground || undefined,
     pid: S.pid,
     link: S.link,

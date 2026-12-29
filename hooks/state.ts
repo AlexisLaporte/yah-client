@@ -20,6 +20,9 @@ export type Place = { place: unknown; window: string; order: number; visible?: b
 // Le nom du plugin, celui de ses outils (mcp__yah__*) et de son état.
 export const PLUGIN = 'yah'
 
+// Ce qui fera reprendre seule une session au repos (awaits.ts), sous la forme de yah.
+export type Awaits = { kind: 'work'; since: number } | { kind: 'wakeup'; since: number; until: number }
+
 export type Entry = {
   sid: string; name?: string; role?: string; group?: string; cwd: string
   // Depuis quand cette conversation tient ce rôle ; absent d'une inscription qui ne le dit pas : inconnu.
@@ -28,6 +31,8 @@ export type Entry = {
   leftGroup?: string
   profile: string; transcript: string; term?: Place; at: number; busy: boolean; closedAt?: number
   waiting?: 'question' | 'reply'; waitingSince?: number
+  // Au repos, ce qui la fera reprendre seule ; absent : rien, ou un tour est en cours.
+  awaits?: Awaits
   // Le dernier passage de busy (début ou fin du dernier tour), gardé d'un rechargement du mod à l'autre.
   busyAt?: number
   // Le début de son dernier tour. Le profil inscrit est celui de ce tour : une session rouverte sous un autre
@@ -152,7 +157,7 @@ export const S: {
   contextWanted?: number; contextAt?: number; contextCut?: boolean; claudeProfile?: string
   term?: Place; termAt: number; busy: boolean; pendingName?: string; creating?: string; isOneShot?: boolean
   askingSince?: number; doneAt?: number; renameAt?: number; isMailTurn?: boolean; wokenAt?: number; lastTurnAt?: number; refusal?: Refusal; wakeScanAt?: number; mailText?: string
-  isBackground?: boolean; pid?: number
+  isBackground?: boolean; pid?: number; awaits?: Awaits
   // Le dossier de configuration réel de Claude Code pour cette session (CLAUDE_CONFIG_DIR, sinon ~/.claude),
   // et son adresse de pilotage à distance du moment (link.ts).
   configDir?: string; link?: string

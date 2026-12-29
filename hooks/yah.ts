@@ -675,6 +675,8 @@ function sessionOf(entry: Entry, now: number, machine: string) {
     closedAt: time(entry.closedAt) ?? (isOpen ? null : Math.round(entry.at)),
     at: Math.round(entry.at),
     typedAt: time(entry.typedAt),
+    // Ce qui la fera reprendre seule ; absent : rien, un tour en cours, ou fermée.
+    awaits: isOpen ? entry.awaits : undefined,
     // Sur quelles machines de rendu ; absent : fermée, ou hors d'un terminal connu.
     renders: isOpen ? rendersOf(entry.term, machine) : undefined,
     // Comment la rejoindre sur sa machine ; null : fermée, ou hors d'un terminal connu.

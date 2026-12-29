@@ -14,6 +14,7 @@ import { NO_ANSWER, bandAct, commentThread, noteCompacted, noteStart, noteTurnEn
 import { goPrompt } from './go'
 import { H, HISTORY_COMMAND, closeHistory, historyLines, moveHistory, openHistory, searchHistory, toggleExchange } from './historique'
 import { LOCAL } from './local'
+import { clearAwaits, noteAwaits } from './awaits'
 import { closeEntry, machineName, noteTurnStart, writeEntry } from './registry'
 import { chooseRole, currentRoleText, ficheText, refreshFiche, rolesText } from './roles'
 import { G, S, T, type Task } from './state'
@@ -1348,6 +1349,7 @@ export const register: Register = (on, options) => {
       S.isMailTurn = isLineTurn(e.text)
       T.turnStartAt = await $.clock.now()
       noteTurnStart(T.turnStartAt)
+      await clearAwaits($)
       await update($, turnOn, () => T.turnStartAt)
       await writeEntry($).catch(() => undefined)
       // Un tour qui part d'une demande mise en file pendant le précédent est un tour de la personne,
@@ -1367,6 +1369,14 @@ export const register: Register = (on, options) => {
     if (e.agent_id === undefined) {
       S.refusal = { at: await $.clock.now(), error: e.error }
       await writeEntry($).catch(() => undefined)
+    }
+    return next(e)
+  })
+
+  // La session finit son tour : ce qui tourne encore pour elle, et ses réveils prévus.
+  on('classic.Stop', async ($, e, next) => {
+    if (e.agent_id === undefined) {
+      await noteAwaits($, e.background_tasks ?? [], e.session_crons ?? []).catch(err => $.ui.toast(`session, ${err?.message ?? err}`))
     }
     return next(e)
   })
