@@ -94,4 +94,23 @@ isDown = false; answer = { status: 404, body: { detail: 'Not Found' } }
 check('404 après coup : 45 gardé', (await pull(6)) === 1 && (await rest()) === 45)
 answer = { status: 200, body: { version: 5, rules: { restMinutes: 5 } } }
 check('yah revenu : 5', (await pull(6)) === 1 && (await rest()) === 5, await rest())
+
+// ---------- L'adresse des pages, donnée par yah ----------
+const own = JSON.parse(fs.readFileSync(B + '/.config/yah/client.json', 'utf8')).url
+const pages = async () => [await yah.boitePage($), await yah.historyPage($, 412)].join(' ')
+const linksOn = (site: string) => `${site}/boite ${site}/historique?voir=tout&q=412`
+const give = async (site: unknown) => { answer = { status: 200, body: { version: 6, rules: { restMinutes: 5 }, site } }; await pull(6) }
+check('yah ne la donne pas : celle des machines', (await pages()) === linksOn(own), await pages())
+await give('https://moi.exemple.org')
+check('donnée : les deux liens y mènent, avec leur numéro', (await pages()) === linksOn('https://moi.exemple.org'), await pages())
+for (const wrong of ['http://moi.exemple.org', 'https://moi.exemple.org/', 'https://a@moi.exemple.org', '', null, 7]) {
+  clock.late += 11 * 60_000
+  await give(wrong)
+  check(`adresse refusée (${JSON.stringify(wrong)}) : la dernière bonne reste`, (await pages()) === linksOn('https://moi.exemple.org'), await pages())
+}
+check('le refus est au journal', at.errors().includes('GET /preferences : réponse inattendue (200)'), at.errors())
+await give('http://localhost:8080')
+check('ce poste, en http : admis', (await pages()) === linksOn('http://localhost:8080'), await pages())
+await give(undefined)
+check('yah ne la donne plus : celle des machines', (await pages()) === linksOn(own), await pages())
 })

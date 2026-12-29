@@ -64,18 +64,18 @@ function asTask(one: Header, status: TaskStatus): Task {
 }
 
 // Ce qui empêche la personne de répondre d'ici, dit à la place des boutons ; undefined : elle le peut.
-function heldOf(one: Header, body: { place: BandPlace } | undefined, waiting: BandGesture | undefined): string | undefined {
+async function heldOf($: any, one: Header, body: { place: BandPlace } | undefined, waiting: BandGesture | undefined): Promise<string | undefined> {
   if (waiting) return `Ta réponse « ${clip(waiting.said, 80)} » n'est pas encore partie : yah ne répond pas. Elle repart seule.`
   if (!body) return 'Texte en cours de relève : un instant.'
-  return elsewhere(body.place, one.kind === 'info')
+  return elsewhere($, body.place, one.kind === 'info')
 }
 
 // Le bandeau ne vaut pas la personne sur ce fil depuis cette machine (bandPlace) : où répondre ; undefined, ici.
-function elsewhere(place: BandPlace, isInfo: boolean): string | undefined {
+async function elsewhere($: any, place: BandPlace, isInfo: boolean): Promise<string | undefined> {
+  if (!place.passedBy && place.machine === S.machine) return undefined
   const gesture = isInfo ? '« Lu »' : 'réponds'
-  if (place.passedBy) return `Passée à toi depuis la machine ${place.passedBy} : ${gesture} sur ${boitePage()}.`
-  if (place.machine === S.machine) return undefined
-  return `${isInfo ? 'Écrite' : 'Posée'} depuis la machine ${place.machine ?? '?'} : ${gesture} sur ${boitePage()}.`
+  const from = place.passedBy ? `Passée à toi depuis la machine ${place.passedBy}` : `${isInfo ? 'Écrite' : 'Posée'} depuis la machine ${place.machine ?? '?'}`
+  return `${from} : ${gesture} sur ${await boitePage($)}.`
 }
 
 // Ce que l'affichage montre d'un rôle : ses tâches en « maintenant » (hors demandes tapées, qui sont le
@@ -86,11 +86,10 @@ export async function screenOf($: any): Promise<{ mine: Task[]; news: Task[]; la
   const views = viewsOf(S.role, await threadHeaders($))
   const contexts = await read($, askedContexts)
   const pending = await read($, pendingBand)
-  const band = (await forPerson($))
-    .sort((a, b) => Number(b.kind === 'demande') - Number(a.kind === 'demande') || a.id - b.id)
-    .map(one => {
+  const asked = (await forPerson($)).sort((a, b) => Number(b.kind === 'demande') - Number(a.kind === 'demande') || a.id - b.id)
+  const band = await Promise.all(asked.map(async one => {
       const body = bodies.get(one.id)
-      const held = heldOf(one, body, pending.find(item => item.id === one.id))
+      const held = await heldOf($, one, body, pending.find(item => item.id === one.id))
       return {
         ...asTask(one, one.kind === 'demande' ? 'to_you' : 'to_read'),
         result: body?.text ?? '(texte en cours de relève)',
@@ -98,7 +97,7 @@ export async function screenOf($: any): Promise<{ mine: Task[]; news: Task[]; la
         ...(contexts[String(one.id)] ? { context: contexts[String(one.id)] } : {}),
         ...(held ? { held } : {}),
       }
-    })
+    }))
   // Les contextes des questions qui ne sont plus au bandeau sont oubliés.
   const live = new Set(band.map(one => String(one.id)))
   if (Object.keys(contexts).some(id => !live.has(id))) {
@@ -207,7 +206,7 @@ export async function bandAct($: any, id: number, answer: string | undefined) {
   // Le texte montré, et le dernier message qu'il couvre : la réponse ne couvre que lui.
   const body = bodies.get(id)
   if (!body) throw new Error(`Le texte du ${shortNumber(id)} n'est pas encore relevé : réessaie dans un instant.`)
-  const refused = elsewhere(body.place, header.kind === 'info')
+  const refused = await elsewhere($, body.place, header.kind === 'info')
   if (refused) throw new Error(refused)
   if ((await read($, pendingBand)).some(one => one.id === id)) throw new Error(`Ta réponse au ${shortNumber(id)} attend encore yah : elle repart seule.`)
   const base = { id, key: crypto.randomUUID(), at: await $.clock.now(), subject: oneLine(header.subject, SUBJECT_MAX), upTo: body.last }

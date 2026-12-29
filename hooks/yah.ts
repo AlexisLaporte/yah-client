@@ -1210,20 +1210,22 @@ function deliveryPath() {
   return `${dir()}/remise.json`
 }
 
-// Une page du site du yah de ce poste.
-function sitePage(path: string): string {
+// Une page du site, à l'adresse que yah donne (pullPreferences) : celle où la personne se connecte n'est pas toujours celle
+// des machines. Un yah plus ancien ne la donne pas : c'est alors la même.
+async function sitePage($: any, path: string): Promise<string> {
   if (!Y.config) throw new Error('pas de client yah')
-  return `${Y.config.url.replace(/\/+$/, '')}${path}`
+  const { site } = await readPreferences($)
+  return `${typeof site === 'string' ? site : Y.config.url.replace(/\/+$/, '')}${path}`
 }
 
 // La page /boite, où la personne répond de partout.
-export function boitePage(): string {
-  return sitePage('/boite')
+export function boitePage($: any): Promise<string> {
+  return sitePage($, '/boite')
 }
 
 // Un échange entier sur la page /historique, trouvé par son numéro.
-export function historyPage(id: number): string {
-  return sitePage(`/historique?voir=tout&q=${id}`)
+export function historyPage($: any, id: number): Promise<string> {
+  return sitePage($, `/historique?voir=tout&q=${id}`)
 }
 
 // Le réglage de remise et la pause, tels que yah les donne (seule la personne les change, sur /boite).
@@ -1253,7 +1255,10 @@ export async function mailPause($: any): Promise<{ since: number; by: string } |
 // ---------- Les réglages de la personne ----------
 // Elle les choisit sur le site ; yah les applique lui-même (les couleurs arrivent par urgency), sauf restMinutes : les
 // minutes après lesquelles une session est dite au repos, et infoWakes : une info ouvre-t-elle un tour (fils.ts) ? absente,
-// non. yah injoignable, ou d'avant cette route (404) : la dernière valeur lue reste.
+// non. À côté d'elles, site : l'adresse des pages de yah (sitePage). yah injoignable, ou d'avant cette route (404) : la dernière valeur lue reste.
+
+// Une adresse seule, sans chemin ; http vers ce poste seulement.
+const SITE = /^(https:\/\/[A-Za-z0-9.-]+|http:\/\/(localhost|127\.0\.0\.1))(:\d{1,5})?$/
 
 function preferencesPath() {
   return `${dir()}/reglages.json`
@@ -1264,13 +1269,15 @@ async function pullPreferences($: any, held: Held, now: number) {
   Y.preferencesAt = now
   if (reply.status === 404) return
   const { restMinutes, infoWakes = false } = reply.body?.rules ?? {}
-  if (reply.status !== 200 || !Number.isSafeInteger(restMinutes) || restMinutes < 1 || typeof infoWakes !== 'boolean') {
+  const site = reply.body?.site
+  const isSite = site === undefined || (typeof site === 'string' && SITE.test(site))
+  if (reply.status !== 200 || !Number.isSafeInteger(restMinutes) || restMinutes < 1 || typeof infoWakes !== 'boolean' || !isSite) {
     throw new Error(`GET /preferences : réponse inattendue (${reply.status}) : ${detailOf(reply)}`)
   }
-  await writeAtomic($, preferencesPath(), JSON.stringify({ source: source(), restMinutes, infoWakes }))
+  await writeAtomic($, preferencesPath(), JSON.stringify({ source: source(), restMinutes, infoWakes, site }))
 }
 
-async function readPreferences($: any): Promise<{ restMinutes?: unknown; infoWakes?: unknown }> {
+async function readPreferences($: any): Promise<{ restMinutes?: unknown; infoWakes?: unknown; site?: unknown }> {
   if (!Y.config) return {}
   const cache = await readJson($, preferencesPath())
   return cache?.source === source() ? cache : {}

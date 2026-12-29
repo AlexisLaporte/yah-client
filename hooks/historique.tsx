@@ -163,7 +163,7 @@ export async function toggleExchange($: any) {
   try {
     const [thread] = await yahThreads($, [row.id])
     if (!thread) throw new Error(`yah ne montre pas le fil n° ${row.id} à cette session.`)
-    opened = { id: row.id, lines: exchangeLines(thread), page: historyPage(row.id) }
+    opened = { id: row.id, lines: exchangeLines(thread), page: await historyPage($, row.id) }
   } catch (err: any) {
     opened = { id: row.id, lines: [err?.message ?? String(err)] }
   }
