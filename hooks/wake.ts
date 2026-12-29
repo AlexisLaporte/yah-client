@@ -1,6 +1,7 @@
 import { archivedOf } from './cards'
 import { lastDepartures, tellKeptClosed } from './departs'
-import { openFresh, reopen } from './open'
+import { NotOpened, isDir, openFresh, refusalCode, reopen } from './open'
+import type { RefusalCode } from './open'
 import { entries, isAlive, lastOfRoles, registryEntries, restoreLastOfRoles, seenAt, wakeMarkPath } from './registry'
 import type { Listed } from './registry'
 import { S } from './state'
@@ -9,7 +10,7 @@ import { renamer } from './store'
 import { wakeCause, wakeOrder } from './threads'
 import type { Header } from './threads'
 import { exec, key, readJson, writeAtomic } from './util'
-import { logLine, logOnce, threadHeaders, yahRemoteEntries } from './yah'
+import { askedOpenings, logLine, logOnce, refuseOpening, takeOpening, threadHeaders, yahRemoteEntries } from './yah'
 
 // ---------- Réveil (yah, docs/modele.md, « Remise et réveil ») ----------
 // Une session arrêtée est rouverte par sa machine, jamais par l'expéditeur : pour du non-lu
@@ -53,14 +54,14 @@ export async function defaultMaxOpen($: any): Promise<number> {
   return Math.round(total * 5 / 3)
 }
 
-// Pourquoi un réveil est différé maintenant ; undefined s'il est permis.
-async function wakeRefusal($: any): Promise<string | undefined> {
+// Pourquoi une ouverture est retenue maintenant ; undefined si elle est permise.
+async function wakeRefusal($: any): Promise<NotOpened | undefined> {
   const now = await $.clock.now()
   const open = (await entries($)).filter(one => isAlive(one, now)).length
-  if (open >= WAKE.maxOpen) return `${open} sessions déjà ouvertes (plafond ${WAKE.maxOpen})`
+  if (open >= WAKE.maxOpen) return new NotOpened('sessions', `${open} sessions déjà ouvertes (plafond ${WAKE.maxOpen})`)
   const free = await memoryGb($, 'MemAvailable')
-  if (free === undefined) return 'mémoire libre illisible (/proc/meminfo)'
-  if (free < WAKE.minFreeGb) return `${free.toFixed(1)} Go de mémoire libre (minimum ${WAKE.minFreeGb})`
+  if (free === undefined) return new NotOpened('memory', 'mémoire libre illisible (/proc/meminfo)')
+  if (free < WAKE.minFreeGb) return new NotOpened('memory', `${free.toFixed(1)} Go de mémoire libre (minimum ${WAKE.minFreeGb})`)
   return undefined
 }
 
@@ -150,25 +151,34 @@ async function noteFailure($: any, failures: Record<string, Failure>, first: Can
 // isFresh : la dernière session n'a plus de transcript, une session neuve prend le rôle (openFresh).
 type Candidate = { entry: Entry; cause: Header; mark: string; isFresh: boolean }
 
-// Les rôles à réveiller sur ce poste, le premier à passer en tête : leur dernière session, quel que soit son âge,
-// est ici et fermée, aucune n'est ouverte ailleurs, aucune ne l'a quitté depuis (departs.ts), et un fil le demande. La dernière session fait foi : sans
-// transcript, une session neuve prend le rôle, jamais une session plus ancienne du rôle. Le registre retient
-// qu'un transcript existe tant que l'inscription ne change pas, et celle d'une session fermée ne change plus :
-// pour un rôle qu'un fil réveille, le fichier est cherché à l'instant.
-async function candidates($: any, now: number, woken: Record<string, string>, refused: Record<string, Refused>, failures: Record<string, Failure>): Promise<{ list: Candidate[]; causes: Record<string, string>; open: Set<string> }> {
-  const headers = await threadHeaders($)
+type Last = Map<string, Listed & { isHere: boolean }>
+
+// La dernière session fermée de chaque rôle, sur les deux machines (seule la sienne la rouvre), et les rôles ouverts.
+async function lastSessions($: any, now: number): Promise<{ last: Last; open: Set<string> }> {
   const local = await registryEntries($)
   // Une session de l'autre machine : son transcript n'est pas ici, sa machine seule la rouvre.
   const remote: Listed[] = (await yahRemoteEntries($)).map(entry => ({ entry, hasTranscript: true }))
   const open = new Set([...local, ...remote].filter(one => one.entry.role && isAlive(one.entry, now)).map(one => key(one.entry.role!)))
-  // La dernière session fermée de chaque rôle, sur les deux machines : seule la sienne la rouvre.
   const closed = (list: Listed[], isHere: boolean) =>
     list.filter(one => one.entry.role && !isAlive(one.entry, now) && !open.has(key(one.entry.role))).map(one => ({ ...one, isHere }))
-  const last = lastOfRoles([...closed(local, true), ...closed(remote, false)])
+  return { last: lastOfRoles([...closed(local, true), ...closed(remote, false)]), open }
+}
+
+// Le registre retient qu'un transcript existe tant que l'inscription ne change pas : le fichier est cherché à l'instant.
+async function isWithoutTranscript($: any, { entry, hasTranscript }: Listed): Promise<boolean> {
+  return !hasTranscript || !entry.transcript || !(await $.fs.exists(entry.transcript))
+}
+
+// Les rôles à réveiller sur ce poste, le premier à passer en tête : leur dernière session, quel que soit son âge,
+// est ici et fermée, aucune n'est ouverte ailleurs, aucune ne l'a quitté depuis (departs.ts), et un fil le demande. La dernière session fait foi : sans
+// transcript, une session neuve prend le rôle, jamais une session plus ancienne du rôle.
+async function candidates($: any, now: number, last: Last, woken: Record<string, string>, refused: Record<string, Refused>, failures: Record<string, Failure>): Promise<{ list: Candidate[]; causes: Record<string, string> }> {
+  const headers = await threadHeaders($)
   const list: Candidate[] = []
   const causes: Record<string, string> = {}
   let departures: Awaited<ReturnType<typeof lastDepartures>> | undefined
-  for (const [role, { entry, hasTranscript, isHere }] of last) {
+  for (const [role, listed] of last) {
+    const { entry, isHere } = listed
     if (!isHere) continue
     if (await archivedOf($, entry)) continue
     const cause = wakeCause(entry.role!, headers)
@@ -186,10 +196,9 @@ async function candidates($: any, now: number, woken: Record<string, string>, re
       await tellKeptClosed($, entry.role!, left)
       continue
     }
-    const isFresh = !hasTranscript || !entry.transcript || !(await $.fs.exists(entry.transcript))
-    list.push({ entry, cause, mark, isFresh })
+    list.push({ entry, cause, mark, isFresh: await isWithoutTranscript($, listed) })
   }
-  return { list: list.sort((a, b) => wakeOrder(a.cause, b.cause)), causes, open }
+  return { list: list.sort((a, b) => wakeOrder(a.cause, b.cause)), causes }
 }
 
 // sid : la session ouverte pour lui, rouverte ou neuve.
@@ -218,7 +227,8 @@ export async function wakeForThreads($: any, now: number) {
     const woken = Object.fromEntries(Object.entries(saved).map(([role, mark]) => [key(current(role)), mark]))
     const saidFailures: Record<string, Failure> = Object.fromEntries(Object.entries((await readJson($, failuresPath())) ?? {}).map(([role, one]) => [key(current(role)), one as Failure]))
     const saidRefused: Record<string, Refused> = Object.fromEntries(Object.entries((await readJson($, refusedPath())) ?? {}).map(([role, one]) => [key(current(role)), one as Refused]))
-    const { list, causes, open } = await candidates($, now, woken, saidRefused, saidFailures)
+    const { last, open } = await lastSessions($, now)
+    const { list, causes } = await candidates($, now, last, woken, saidRefused, saidFailures)
     // Un refus s'oublie quand la demande est lue, ou qu'elle a bougé.
     const refused = Object.fromEntries(Object.entries(saidRefused).filter(([role, one]) => (role in causes ? causes[role] === one.mark : open.has(role))))
     if (Object.keys(refused).length !== Object.keys(saidRefused).length) await writeAtomic($, refusedPath(), JSON.stringify(refused))
@@ -230,18 +240,21 @@ export async function wakeForThreads($: any, now: number) {
     const failures = Object.fromEntries(Object.entries(saidFailures).filter(([role]) => role in causes && !open.has(role)))
     if (Object.keys(failures).length !== Object.keys(saidFailures).length) await writeAtomic($, failuresPath(), JSON.stringify(failures))
     for (const [role, one] of Object.entries(saidFailures)) if (open.has(role)) await logLine($, `réveil de « ${role} » : une session le tient de nouveau, après ${one.tries} essai(s) raté(s)`)
+    const lastPath = `${S.base}/wake-at`
+    const at = (await $.fs.exists(lastPath)) ? Number(await $.fs.read(lastPath)) : 0
+    const isGapOver = now - at >= WAKE_GAP_MS
     const first = list[0]
-    if (!first || (await wakeRefusal($))) {
+    // La personne d'abord : ce qu'elle a demandé d'ouvrir passe avant les réveils, dans les mêmes limites.
+    const isOpened = isGapOver && (await openAsked($, now, last, lastPath))
+    if (isOpened || !first || (await wakeRefusal($))) {
       if (Object.keys(kept).length !== Object.keys(woken).length) await writeAtomic($, wokenPath(), JSON.stringify(kept))
       return
     }
-    const lastPath = `${S.base}/wake-at`
-    const at = (await $.fs.exists(lastPath)) ? Number(await $.fs.read(lastPath)) : 0
-    if (now - at < WAKE_GAP_MS) return
+    if (!isGapOver) return
     await writeAtomic($, lastPath, String(now))
     await writeAtomic($, wokenPath(), JSON.stringify({ ...kept, [key(first.entry.role!)]: first.mark }))
     try {
-      await openFirst($, first, now)
+      await expectTurn($, first, await openLast($, first.entry, first.isFresh, now), now)
     } catch (err: any) {
       // Rien ne s'est ouvert : ni la demande ni le délai du poste ne sont consommés.
       await writeAtomic($, wokenPath(), JSON.stringify(kept))
@@ -261,19 +274,58 @@ export async function wakeForThreads($: any, now: number) {
   }
 }
 
-async function openFirst($: any, first: Candidate, now: number) {
-  // Une session neuve : son inscription et son marqueur sont écrits avant son lancement (openFresh). La
-  // marque ci-dessus est posée : bloquée au démarrage, elle n'est pas relancée tant que la cause ne change pas.
-  if (first.isFresh) {
-    await expectTurn($, first, await openFresh($, first.entry, now), now)
-    return
-  }
+// Ouvre la dernière session d'un rôle, ou une neuve si sa conversation n'est plus là ; rend la session ouverte.
+async function openLast($: any, entry: Entry, isFresh: boolean, now: number): Promise<string> {
+  // Une session neuve : son inscription et son marqueur sont écrits avant son lancement (openFresh). Pour un réveil,
+  // la marque est déjà posée : bloquée au démarrage, elle n'est pas relancée tant que la cause ne change pas.
+  if (isFresh) return openFresh($, entry, now)
   // Le marqueur dit à la session rouverte qu'elle l'a été par un réveil : elle se refermera seule
   // après 30 minutes si personne ne la reprend.
-  await writeAtomic($, wakeMarkPath(first.entry.sid), String(now))
-  await reopen($, [first.entry]).catch(async (err: any) => {
-    await $.fs.remove(wakeMarkPath(first.entry.sid))
+  await writeAtomic($, wakeMarkPath(entry.sid), String(now))
+  await reopen($, [entry]).catch(async (err: any) => {
+    await $.fs.remove(wakeMarkPath(entry.sid))
     throw err
   })
-  await expectTurn($, first, first.entry.sid, now)
+  return entry.sid
+}
+
+// ---------- Ouvrir à la demande de la personne (yah.ts, « Ouvertures demandées ») ----------
+// Les gardes d'un réveil, sauf ce qui tient au fil. Une garde passagère laisse la demande au passage suivant (yah la
+// fait expirer) ; une garde durable la prend, et dit pourquoi. Prise, elle n'est jamais réessayée : la personne redemande.
+// Un passage en traite une ; vrai si une session s'est ouverte.
+async function openAsked($: any, now: number, last: Last, lastPath: string): Promise<boolean> {
+  for (const asked of await askedOpenings($)) {
+    const one = last.get(key(asked.role))
+    // Ouvert, archivé, inconnu ici, ou fermé à l'instant.
+    if (!one?.isHere || now - seenAt(one.entry) < WAKE_SETTLE_MS || (await archivedOf($, one.entry))) continue
+    try {
+      if (!(await takeOpening($, asked))) continue
+    } catch (err: any) {
+      // La réponse perdue, elle est peut-être prise : rien ne s'ouvre, et les réveils passent quand même.
+      await logOnce($, `ouverture demandée de « ${asked.role} » : ${err?.message ?? err}`)
+      return false
+    }
+    try {
+      await openTaken($, one, now)
+    } catch (err: any) {
+      const code: RefusalCode = refusalCode(err)
+      await logLine($, `ouverture demandée de « ${asked.role} » refusée (${code}) : ${err?.message ?? err}`)
+      await refuseOpening($, asked, code).catch((failed: any) => logLine($, `ouverture demandée de « ${asked.role} » : ${failed?.message ?? failed}`))
+      return false
+    }
+    await writeAtomic($, lastPath, String(now))
+    return true
+  }
+  return false
+}
+
+async function openTaken($: any, one: Listed, now: number) {
+  const { entry } = one
+  const left = (await lastDepartures($)).get(key(entry.role!))
+  if (left && seenAt(entry) <= left.at) throw new NotOpened('left', `une session l'a quitté pour un autre rôle, et aucune ne l'a repris depuis`)
+  const refusal = await wakeRefusal($)
+  if (refusal) throw refusal
+  const isFresh = await isWithoutTranscript($, one)
+  if (!isFresh && !(await isDir($, entry.cwd))) throw new NotOpened('folder', `son dossier ${entry.cwd} n'existe plus`)
+  await openLast($, entry, isFresh, now)
 }

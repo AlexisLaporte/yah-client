@@ -14,6 +14,7 @@ import threading
 import time
 from pathlib import Path
 
+import psycopg
 import pytest
 import uvicorn
 from conftest import actor, seat, text
@@ -54,6 +55,10 @@ def test_reveil_rate(tmp_path):
 
 def test_fermeture(tmp_path):
     run("fermeture.mts", tmp_path)
+
+
+def test_ouvrir(tmp_path):
+    run("ouvrir.mts", tmp_path)
 
 
 def test_attente(tmp_path):
@@ -123,6 +128,40 @@ def test_equipes(app_database, machines, tmp_path):
             assert text(here, f"/actors/{role.replace(' ', '%20')}/card", f"# {role}\nRôle : tu tiens {role}.\n").status_code == 200
     seat(here, "serre", "serre tuyaux", boss="serre eau")
     run_with_yah("equipes.mts", app_database, machines, tmp_path)
+
+
+@pytest.mark.skipif(importlib.util.find_spec("yah.openings") is None, reason="ce yah n'ouvre rien à la demande")
+def test_ouvrir_reel(app_database, machines, tmp_path):
+    from fastapi import HTTPException
+    from psycopg.rows import dict_row
+    from yah import openings
+
+    here, _ = machines.values()
+    seat(here, "essai", *ROLES)
+    done = threading.Event()
+
+    def answer():
+        asked, said = tmp_path / "maison" / "a-ouvrir", tmp_path / "maison" / "reponse"
+        while not done.wait(0.02):
+            if not asked.exists() or not (role := asked.read_text()):
+                continue
+            asked.unlink()
+            with psycopg.connect(app_database, row_factory=dict_row) as conn:
+                try:
+                    openings.ask(conn, role, "camille")
+                    told = "ok"
+                except HTTPException as refused:
+                    told = refused.detail
+            (tmp_path / "reponse").write_text(told)
+            (tmp_path / "reponse").rename(said)
+
+    thread = threading.Thread(target=answer, daemon=True)
+    thread.start()
+    try:
+        run_with_yah("ouvrir-reel.mts", app_database, machines, tmp_path)
+    finally:
+        done.set()
+        thread.join()
 
 
 def run_with_yah(name, app_database, machines, tmp_path):

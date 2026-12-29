@@ -8,6 +8,7 @@ import { MOD_VERSION, diskMod, isNewer, loadedMod } from './version'
 import { PERSON, isLive } from './threads'
 import type { Header, Thread } from './threads'
 import { LINK } from './link'
+import { startupOf } from './startup'
 
 // ---------- yah : le service partagé entre les machines ----------
 // yah (dépôt AlexisLaporte/yah-server) relie les machines de la personne (un portable et un serveur, par
@@ -168,6 +169,8 @@ const Y = {
   isRefusalTold: false,
   // Ce qui n'est dit qu'une fois par session : un nom hors forme, l'erreur d'un document.
   said: new Set<string>(),
+  // Ce yah sert les ouvertures demandées, et connaît donc startup : un plus ancien refuserait toute la liste.
+  hasOpenings: false,
   // Tâches des rôles : la prochaine poussée permise (après un 409, yah injoignable), et le rôle dont la
   // session a déjà relu la liste dans yah (refait après un rechargement du mod).
   tasksRetryAt: 0,
@@ -622,6 +625,7 @@ async function leaderCycle($: any, now: number) {
     const steps: [boolean, () => Promise<void>][] = [
       [isPublish, () => publish($, snapshot, held, now)],
       [isPull, () => pullSessions($, held, now)],
+      [isPull, () => pullOpenings($, held)],
       [isPull, () => sweepQueue($, now)],
       [isPull, () => pullDelivery($, held, now)],
       [isPull, () => pullThreads($, held, now)],
@@ -742,7 +746,8 @@ export async function snapshotOf($: any, now: number) {
   const sessions = []
   for (const { entry, hasTranscript, session } of listed) {
     const cwd = await cwdOf($, entry, session.closedAt === null)
-    sessions.push({ ...session, ...(cwd ? { cwd } : {}), ...(session.closedAt !== null && !hasTranscript ? { resumable: false } : {}) })
+    const startup = Y.hasOpenings && session.closedAt !== null ? await startupOf($, entry, now) : undefined
+    sessions.push({ ...session, ...(cwd ? { cwd } : {}), ...(startup ? { startup } : {}), ...(session.closedAt !== null && !hasTranscript ? { resumable: false } : {}) })
   }
   // La version tirée sur la machine : celle de son disque.
   const { version: mod } = await diskMod($)
@@ -787,6 +792,53 @@ async function pullSessions($: any, held: Held, now: number) {
   }
   const others = machines.filter((one: any) => one?.machine !== Y.config!.machine)
   await writeAtomic($, sessionsPath(), JSON.stringify({ source: source(), seq, fullAt: isFull ? now : cache.fullAt, machines: others, departures }))
+}
+
+// ---------- Ouvertures demandées ----------
+// La personne demande, depuis la page d'un rôle fermé, qu'il s'ouvre ici, où il a tourné en dernier. La session du
+// bail relève ces demandes ; celle qui tient le verrou des réveils en prend une, puis ouvre d'après le registre du
+// poste (wake.ts). yah ne donne qu'un numéro et un nom de rôle, et n'apprend qu'un code.
+
+export type AskedOpening = { id: number; role: string }
+
+function openingsPath() {
+  return `${dir()}/ouvertures-demandees.json`
+}
+
+async function pullOpenings($: any, held: Held) {
+  const reply = await call($, 'GET', `/machines/${Y.config!.machine}/openings`, { held })
+  // Un yah d'avant cette route : rien à ouvrir.
+  Y.hasOpenings = reply.status === 200
+  const list = reply.status === 404 ? [] : reply.body?.openings
+  const isSane = Array.isArray(list) && list.every((one: any) => Number.isSafeInteger(one?.id) && typeof one.role === 'string' && SHORT.test(one.role))
+  if (![200, 404].includes(reply.status) || !isSane) throw new Error(`GET /openings : réponse inattendue (${reply.status}) : ${detailOf(reply)}`)
+  const known = await askedOpenings($)
+  if (list.length || known.length) await writeOpenings($, list.map(({ id, role }: AskedOpening) => ({ id, role })))
+}
+
+async function writeOpenings($: any, openings: AskedOpening[]) {
+  await writeAtomic($, openingsPath(), JSON.stringify({ source: source(), openings }))
+}
+
+export async function askedOpenings($: any): Promise<AskedOpening[]> {
+  if (!Y.config || !(await $.fs.exists(openingsPath()))) return []
+  const cache = await readJson($, openingsPath())
+  return cache?.source === source() && Array.isArray(cache.openings) ? cache.openings : []
+}
+
+// Avant d'ouvrir : vrai, elle est à cette session, une seule fois ; faux, trop tard ou déjà prise. Sans réponse de
+// yah, l'erreur remonte : rien ne s'ouvre.
+export async function takeOpening($: any, one: AskedOpening): Promise<boolean> {
+  const reply = await call($, 'POST', `/machines/${Y.config!.machine}/openings/${one.id}/take`)
+  if (reply.status !== 200 && reply.status !== 410) throw new Error(`ouverture n° ${one.id} non prise (${reply.status}) : ${detailOf(reply)}`)
+  await writeOpenings($, (await askedOpenings($)).filter(other => other.id !== one.id))
+  return reply.status === 200
+}
+
+// Prise, et rien ne s'est ouvert : dit une fois, par un code.
+export async function refuseOpening($: any, one: AskedOpening, code: string) {
+  const reply = await call($, 'POST', `/machines/${Y.config!.machine}/openings/${one.id}/refuse`, { body: { code } })
+  if (reply.status !== 204) throw new Error(`refus de l'ouverture n° ${one.id} non reçu (${reply.status}) : ${detailOf(reply)}`)
 }
 
 // Les départs que yah a constatés, toutes machines confondues (departs.ts), crus dans leur forme seulement ;

@@ -19,21 +19,32 @@ async function startOf($: any, pid: number): Promise<string> {
   return stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19] ?? ''
 }
 
-// Le processus Claude Code qui tient cette conversation, en mots pour le journal ; undefined s'il n'y en a pas.
-export async function holderOf($: any, entry: Entry): Promise<string | undefined> {
+// Une commande qui ouvre une conversation nommée, reprise ou neuve.
+const OPENING = `claude['"]? (.* )?(--resume|--session-id|-r)[ =]['"]?`
+export const CONVERSATION = new RegExp(OPENING)
+
+// Le processus vivant dont Claude Code dit, dans son fichier, qu'il a démarré sur cette conversation.
+export async function processFileOf($: any, sid: string): Promise<{ pid: number; path: string } | undefined> {
   // Claude Code écrit <profil>/sessions/<pid>.json : la conversation en cours de chaque processus, reprise ou neuve.
   // Tous les profils (~/.claude, ~/.claude-<nom>) : la conversation est la même, quel que soit le compte.
   const homes: { name: string }[] = await $.fs.list(S.home)
   const dirs = homes.filter(one => /^\.claude(-|$)/.test(one.name)).map(one => `${S.home}/${one.name}/sessions`)
-  const found = await exec($, ['grep', '-rlsF', '--include=*.json', entry.sid, '/dev/null', ...dirs])
+  const found = await exec($, ['grep', '-rlsF', '--include=*.json', sid, '/dev/null', ...dirs])
   for (const path of String(found.stdout).split('\n').filter(Boolean)) {
     const file = await readJson($, path).catch(() => undefined)
-    if (file?.sessionId !== entry.sid || !Number.isInteger(file.pid)) continue
+    if (file?.sessionId !== sid || !Number.isInteger(file.pid)) continue
     const start = await startOf($, file.pid)
-    if (start && start === String(file.procStart)) return `processus ${file.pid}, ${path}`
+    if (start && start === String(file.procStart)) return { pid: file.pid, path }
   }
+  return undefined
+}
+
+// Le processus Claude Code qui tient cette conversation, en mots pour le journal ; undefined s'il n'y en a pas.
+export async function holderOf($: any, entry: Entry): Promise<string | undefined> {
+  const started = await processFileOf($, entry.sid)
+  if (started) return `processus ${started.pid}, ${started.path}`
   // Avant ce fichier : le lanceur, le shell de l'onglet, ou Claude Code arrêté au démarrage.
-  const lines = await exec($, ['pgrep', '-af', `claude['"]? (.* )?(--resume|--session-id|-r)[ =]['"]?${entry.sid}`])
+  const lines = await exec($, ['pgrep', '-af', OPENING + entry.sid])
   const line = String(lines.stdout).split('\n').find(Boolean)
   if (lines.exitCode === 0 && line) return `processus ${line.slice(0, 160)}`
   if (!entry.transcript) return undefined

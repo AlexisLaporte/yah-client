@@ -11,6 +11,21 @@ import { groupFolder } from './yah'
 
 // ---------- Ouvrir, aller, fermer ----------
 
+// Pourquoi rien ne s'est ouvert, dans les mots de yah (POST …/refuse) ; le détail reste au journal du poste.
+export type RefusalCode = 'held' | 'left' | 'sessions' | 'memory' | 'account' | 'folder' | 'failed'
+
+export class NotOpened extends Error {
+  code: RefusalCode
+  constructor(code: RefusalCode, message: string) {
+    super(message)
+    this.code = code
+  }
+}
+
+export function refusalCode(err: unknown): RefusalCode {
+  return err instanceof NotOpened ? err.code : 'failed'
+}
+
 // Le dernier changement de compte voulu par la personne (claude-helper profile switch) : { to, at }, écrit par
 // claude-helper. undefined : aucun. Un fichier illisible ou mal formé est une erreur : il ne dit plus quel compte prendre.
 // Le compte principal y porte le nom que claude-helper lui donne : c'est « claude » ici, celui de ~/.claude.
@@ -48,9 +63,14 @@ async function mainProfile($: any): Promise<string> {
 
 // Le compte d'une session à rouvrir, ou de la session neuve qui la remplace : celui de son dernier tour, sauf si
 // la personne a changé de compte depuis, ou si l'heure de ce tour est inconnue ; le compte choisi vaut alors.
-async function profileFor($: any, entry: Entry): Promise<string> {
+export async function profileFor($: any, entry: Entry): Promise<string> {
   const asked = await accountSwitch($)
   return asked && (entry.turnAt ?? 0) < asked.at ? asked.to : entry.profile
+}
+
+// Le dossier de configuration de Claude Code d'un compte.
+export function profileDir(profile: string): string {
+  return profile === 'claude' ? `${S.home}/.claude` : `${S.home}/.claude-${profile}`
 }
 
 // Le compte où la session repart (profileFor), en tête de sa ligne de commande : son dossier
@@ -61,7 +81,7 @@ async function profileFor($: any, entry: Entry): Promise<string> {
 // profil illisible, absent d'ici ou déconnecté est donc un refus, jamais un autre profil à la place.
 async function accountEnv($: any, profile: string | undefined): Promise<string[]> {
   if (!profile || !PROFILE.test(profile)) throw new Error(`son profil est inconnu (${profile || 'aucun'})`)
-  const configDir = profile === 'claude' ? `${S.home}/.claude` : `${S.home}/.claude-${profile}`
+  const configDir = profileDir(profile)
   if ((await $.fs.stat(configDir).catch(() => undefined))?.kind !== 'dir') throw new Error(`le dossier de son profil, ${configDir}, n'existe pas ici`)
   const isPlain = profile === 'claude' && (await exec($, ['sh', '-c', 'command -v claude-helper'])).exitCode !== 0
   const words = ['env', '-u', 'CLAUDE_PROFILE', ...(isPlain ? ['-u', 'CLAUDE_CONFIG_DIR'] : [`CLAUDE_CONFIG_DIR=${configDir}`])]
@@ -78,7 +98,7 @@ async function accountEnv($: any, profile: string | undefined): Promise<string[]
 
 async function resumeCommand($: any, entry: Entry): Promise<string> {
   const words = await profileFor($, entry).then(profile => accountEnv($, profile)).catch((err: any) => {
-    throw new Error(`« ${who(entry)} » n'est pas rouverte : ${err?.message ?? err}. Aucun autre profil n'est pris à la place`)
+    throw new NotOpened('account', `« ${who(entry)} » n'est pas rouverte : ${err?.message ?? err}. Aucun autre profil n'est pris à la place`)
   })
   return [...words, 'claude', '--resume', entry.sid].map(quoted).join(' ')
 }
@@ -110,7 +130,7 @@ export async function reopen($: any, asked: Entry[]): Promise<string> {
   }
   const note = (refused.length ? ` Non rouvertes, rôle archivé : ${refused.join(', ')}.` : '') +
     (held.length ? ` Non rouvertes, déjà ouvertes ici, sans mod qui réponde, souvent parce qu'une question attend à leur écran (elles liront leur courrier ensuite) : ${held.join(', ')}.` : '')
-  if (!list.length) throw new Error(`rien à rouvrir.${note}`)
+  if (!list.length) throw new NotOpened(held.length ? 'held' : 'failed', `rien à rouvrir.${note}`)
   return (await reopenTabs($, list)) + note
 }
 
@@ -157,7 +177,7 @@ async function reopenTabs($: any, list: Entry[]): Promise<string> {
 export async function openFresh($: any, last: Entry, now: number): Promise<string> {
   const cwd = await freshFolder($, last)
   const refuse = (err: any) => {
-    throw new Error(`session neuve pour « ${last.role} » impossible : ${err?.message ?? err}. Aucun autre profil n'est pris à la place`)
+    throw new NotOpened('account', `session neuve pour « ${last.role} » impossible : ${err?.message ?? err}. Aucun autre profil n'est pris à la place`)
   }
   const profile = await profileFor($, last).catch(refuse)
   const account = await accountEnv($, profile).catch(refuse)
@@ -165,7 +185,7 @@ export async function openFresh($: any, last: Entry, now: number): Promise<strin
   // partie en retard y trouve son rôle. Jamais deux sessions neuves pour un rôle.
   const isRetry = !last.pid && !last.transcript
   const holder = isRetry ? await blockerOf($, last) : undefined
-  if (holder) throw new Error(`session neuve de « ${last.role} » déjà lancée, pas encore démarrée (${holder})`)
+  if (holder) throw new NotOpened('held', `session neuve de « ${last.role} » déjà lancée, pas encore démarrée (${holder})`)
   const sid = isRetry ? last.sid : crypto.randomUUID()
   const command = [...account, 'claude', '--session-id', sid].map(quoted).join(' ')
   const entry: Entry = { sid, name: undefined, role: last.role, group: last.group, cwd, profile, transcript: '', busy: false, at: now, mod: last.mod, plugin: last.plugin }
@@ -180,15 +200,15 @@ export async function openFresh($: any, last: Entry, now: number): Promise<strin
   return sid
 }
 
-async function isDir($: any, path: string | undefined): Promise<boolean> {
+export async function isDir($: any, path: string | undefined): Promise<boolean> {
   return !!path && (await $.fs.stat(path).catch(() => undefined))?.kind === 'dir'
 }
 
 async function freshFolder($: any, last: Entry): Promise<string> {
   if (await isDir($, last.cwd)) return last.cwd
   const group = last.role ? (await actorRows($)).find(one => key(one.name) === key(last.role!))?.group : undefined
-  if (!group) throw new Error(`session neuve pour « ${last.role} » impossible : son dossier ${last.cwd} n'existe plus, et le rôle n'a pas de groupe dans yah`)
+  if (!group) throw new NotOpened('folder', `session neuve pour « ${last.role} » impossible : son dossier ${last.cwd} n'existe plus, et le rôle n'a pas de groupe dans yah`)
   const place = await groupFolder($, group)
-  if ('refusal' in place) throw new Error(`session neuve pour « ${last.role} » impossible : son dossier ${last.cwd} n'existe plus, et ${place.refusal}`)
+  if ('refusal' in place) throw new NotOpened('folder', `session neuve pour « ${last.role} » impossible : son dossier ${last.cwd} n'existe plus, et ${place.refusal}`)
   return place.folder
 }
