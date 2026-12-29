@@ -73,6 +73,23 @@ await run(async () => {
   me.vues.noteTurnEnd(); await rest(me)
   check('ni l\'une ni l\'autre redite', me.turns.length === 1 && !(await types(me)).length, me.turns)
 
+  // ---------- La relance de yah ----------
+  const nudge = (one: Fil) => { say(one, null, 'rangee', 'rappel'); (one.messages.at(-1) as any).isNudge = true }
+  me = await fresh()
+  const still = open(OTHER, ME); reads(still); nudge(still); put(); await rest(me); await rest(me)
+  const said = me.turns[0] ?? ''
+  check('une relance : un seul tour, sa ligne et sa consigne', me.turns.length === 1 && said.includes(`relance : n° ${still.id} « essai ${still.id} », en « maintenant » et à l'arrêt.`) && said.split('reprends-la, clos-la').length === 2 && said.includes('ne donne aucun accord'), me.turns)
+  check('rien à lire, et rien d\'une autre session', !said.includes('outil send') && !said.includes('ceux des autres sessions'), said)
+  me.vues.noteTurnEnd()
+  check('ensuite : ni redite, ni en Nouvelles', !(await types(me)).length && !(await me.vues.screenOf(me.one.$)).news.length)
+  me = await fresh()
+  const two = [open(OTHER, ME), open(OTHER, ME)]; for (const one of two) { reads(one); nudge(one) }
+  const real = open(OTHER, ME); put(); await rest(me)
+  check('deux relances et une demande : un tour, la consigne une fois, la demande à lire', me.turns.length === 1 && has(me.turns[0], ...two, real) && me.turns[0]!.split('reprends-la').length === 2 && me.turns[0]!.includes('les lire, sauf les relances : outil send'), me.turns)
+  me = await fresh()
+  const both = open(OTHER, ME); reads(both); say(both, OTHER); nudge(both); put(); await rest(me); me.vues.noteTurnEnd()
+  check('un message non lu sous la relance : à lire, et toujours en Nouvelles', me.turns[0]!.includes(`Le lire : outil send, action read, id ${both.id}`) && (await me.vues.screenOf(me.one.$)).news.length === 1, me.turns)
+
   me = await fresh()
   const second = open(OTHER, null); put()
   await rest(me)
@@ -93,11 +110,11 @@ await run(async () => {
   me = await fresh()
   const hers = open(HER, null); put(); await rest(me)
   check('une info de la personne : un tour', me.turns.length === 1 && has(me.turns[0], hers), me.turns)
-  me = await fresh()
+  me = await fresh(); asked = 0
   const joined = open(OTHER, null, [HER]); reads(joined); say(joined, HER, 'message', 'page'); put(); await rest(me)
   check('un message de la personne dans une info : un tour, sans appel à yah', me.turns.length === 1 && has(me.turns[0], joined) && asked === 0, me.turns)
 
-  me = await fresh()
+  me = await fresh(); asked = 0
   const hidden = open(OTHER, null, [HER]); reads(hidden); say(hidden, HER, 'message', 'page'); say(hidden, OTHER); put(); await rest(me)
   check('le sien suivi d\'un autre : un tour, un seul appel à yah', me.turns.length === 1 && asked === 1, { turns: me.turns, asked })
   me = await fresh(); asked = 0

@@ -509,7 +509,7 @@ try {
   await sleep(100)
   check('rappel : avec une tâche, aucun tour', !submitted.length, submitted)
   const reminder = await vues.takeReminder($)
-  check('rappel : joint au tour suivant, Maintenant et trois comptes, une seule fois', !!reminder && reminder.includes('Rappel de tes tâches (« essai dev »)') && reminder.includes('Tâche du rappel') && /Nouvelles : \d+ · Plus tard : \d+ · J'attends : \d+/.test(reminder) && !(await vues.takeReminder($)), reminder)
+  check('rappel : joint au tour suivant, Maintenant et les comptes, une seule fois', !!reminder && reminder.includes('Rappel de tes tâches (« essai dev »)') && reminder.includes('Tâche du rappel') && /Nouvelles : \d+( · Infos : \d+)? · Plus tard : \d+ · J'attends : \d+/.test(reminder) && !(await vues.takeReminder($)), reminder)
   await outils.taskTool($, { action: 'update', id: recalled?.id, status: 'dropped', result: 'essai fini' })
 
   // ---------- etat ----------

@@ -145,15 +145,16 @@ async function isPaneOpen($: any, id: PaneId) {
 // à relire, coupée à REREAD_LINES lignes. Sous une question, ce que la session a écrit avant
 // (Task.context), coupé à CONTEXT_LINES lignes.
 // Un élément de la vue : une question ou une information (band), une réponse à relire (reread), ou une
-// tâche de l'une des quatre files (TaskKind).
-type TaskKind = 'mine' | 'news' | 'later' | 'awaited'
+// tâche de l'une des quatre files, ou une info (TaskKind).
+type TaskKind = 'mine' | 'news' | 'later' | 'awaited' | 'info'
 type PaneItem = { key: string; task: Task; kind: 'band' | 'reread' | TaskKind }
-// Les quatre files, dans l'ordre de la vue et de la liste dépliée : leur titre, leur liste.
+// Les quatre files, puis les infos à lire, dans l'ordre de la vue et de la liste dépliée : leur titre, leur liste.
 const TASK_PARTS: { kind: TaskKind; title: string; list: () => Task[] }[] = [
   { kind: 'mine', title: 'Maintenant', list: () => T.mine },
-  { kind: 'news', title: 'Nouvelles', list: () => T.news },
+  { kind: 'news', title: 'Nouvelles', list: () => T.news.filter(one => !one.isInfo) },
   { kind: 'later', title: 'Plus tard', list: () => T.later },
   { kind: 'awaited', title: 'J\'attends', list: () => T.awaited },
+  { kind: 'info', title: 'Infos', list: () => T.news.filter(one => one.isInfo) },
 ]
 
 function isTaskItem(item: PaneItem | undefined): item is PaneItem & { kind: TaskKind } {
@@ -665,7 +666,7 @@ function unfoldedLines($: any, e: any, today: string) {
     const list = part.list()
     if (!list.length) return []
     return [
-      <Text key={`unfold:${part.kind}`} bold>{part.title} ({list.length})</Text>,
+      <Text key={`unfold:${part.kind}`} bold={part.kind !== 'info'} dimColor={part.kind === 'info'}>{part.title} ({list.length})</Text>,
       ...list.slice(0, LOCAL.tasksUnfolded).flatMap(one => [
         taskLine($, e, `unfold:${part.kind}:${one.id}`, one, <Text>
           <Text dimColor>{part.kind === 'mine' ? (one.id === currentTask()?.id ? '◐ ' : '○ ') : '  '}</Text>{numberOf($, e, one.id)} {taskMarks($, e, one, today)}<Text dimColor>{clip(one.subject, 150)}</Text>
@@ -683,7 +684,7 @@ function unfoldedLines($: any, e: any, today: string) {
 // un rôle ; celle qui est montrée en gras ; le rôle à droite.
 function viewsLine($: any, e: any) {
   const { Box, Text } = $.ui.resolve(e)
-  const files = TASK_PARTS.map(part => `${part.title} ${part.list().length}`).join(' · ')
+  const files = TASK_PARTS.filter(part => part.kind !== 'info' || part.list().length).map(part => `${part.title} ${part.list().length}`).join(' · ')
   return (
     <Box key="unfold:views" flexDirection="row">
       <Box flexGrow={1} flexShrink={1}>
@@ -804,6 +805,7 @@ function paneDetail($: any, e: any, item: PaneItem, items: PaneItem[]) {
 // Où en est une tâche de la vue, sous sa ligne de repère.
 function taskState(kind: TaskKind, task: Task) {
   if (kind === 'mine') return task.isToRead ? 'À lire' : currentTask()?.id === task.id ? 'En cours' : 'À faire'
+  if (kind === 'info') return `Info, de « ${task.by} »`
   if (kind === 'news') return `Nouvelle, de « ${task.by} »`
   if (kind === 'later') {
     const awaited = task.startsAfter ? `revient seule quand ${shortNumber(task.startsAfter)} est close` : ''
@@ -1454,11 +1456,13 @@ export const register: Register = (on, options) => {
     const shown = isLaterShown ? T.later : T.mine
     const hidden = T.isUnfolded ? [] : shown.slice(LOCAL.tasksShown)
     const hiddenUrgent = hidden.filter(one => one.urgency === 'high').length
+    const infos = T.news.filter(one => one.isInfo).length, asking = T.news.length - infos
     const others = T.isUnfolded ? [] : [
       hidden.length ? `+${hidden.length} ${isLaterShown ? 'plus tard' : 'maintenant'}` : '',
-      T.news.length ? `${T.news.length} ${T.news.length > 1 ? 'nouvelles' : 'nouvelle'}` : '',
+      asking ? `${asking} ${asking > 1 ? 'nouvelles' : 'nouvelle'}` : '',
       T.later.length && !isLaterShown ? `${T.later.length} plus tard` : '',
       T.awaited.length ? `${T.awaited.length} j'attends` : '',
+      infos ? `${infos} ${infos > 1 ? 'infos' : 'info'}` : '',
     ].filter(Boolean)
     return (
       <Box flexDirection="column">

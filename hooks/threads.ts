@@ -18,7 +18,8 @@ export type MessageKind = 'message' | 'passee' | 'rangee' | 'faite' | 'abandonne
 export type To = { actor: string } | { group: string } | { all: true }
 
 // Le dernier message d'un fil, et pour chaque participant son dernier lu et ce qui reste à lire.
-export type Last = { id: number; kind: MessageKind; author: string | null; channel: Channel; at: number }
+// isNudge : une relance de yah (isNudge, plus bas) ; absent d'un yah plus ancien.
+export type Last = { id: number; kind: MessageKind; author: string | null; channel: Channel; at: number; isNudge?: boolean }
 export type Reader = { actor: string; upTo: number; unread: number }
 
 // Une étape d'une demande découpée, telle que l'en-tête de son ensemble la donne ; startsAfter : l'étape qu'elle attend.
@@ -110,6 +111,16 @@ export function isRecall(one: Header): boolean {
   return one.last?.kind === 'rangee' && one.last.author === null && one.last.channel === 'rappel'
 }
 
+// Une relance : yah rappelle une demande en « maintenant » à une session arrêtée. Un rappel, qui n'a rien à lire.
+export function isNudge(one: Header): boolean {
+  return isRecall(one) && one.last?.isNudge === true
+}
+
+// Rien d'autre à lire que la relance : une fois annoncée, elle n'est plus nouvelle.
+export function isOnlyNudged(one: Header, actor: string): boolean {
+  return isNudge(one) && unreadBy(one, actor) <= 1
+}
+
 // L'auteur du dernier mouvement d'un fil : null pour yah lui-même (un rappel, une conversion).
 export function lastAuthor(one: Header): string | null {
   return one.last ? one.last.author : one.author
@@ -123,7 +134,7 @@ export function newsOf(actor: string, headers: Iterable<Header>): Header[] {
 }
 
 // Les quatre vues d'un acteur, pour l'écran et le rappel. Nouvelles : ce qui est nouveau (newsOf), sauf une
-// demande jamais lue qui a sa file : elle n'est montrée et comptée que là, « à lire ». Un message non lu sur
+// demande jamais lue qui a sa file : elle n'est montrée et comptée que là, « à lire » ; et sauf une relance seule. Un message non lu sur
 // une demande déjà lue y paraît, sans la changer de file.
 // Maintenant, Plus tard : ses demandes, dans leur ordre. J'attends : ses demandes ouvertes chez
 // un autre, et celles qu'il porte pour une personne extérieure (owner) ; une étape se suit dans son ensemble, et n'y est
@@ -131,7 +142,7 @@ export function newsOf(actor: string, headers: Iterable<Header>): Header[] {
 export function viewsOf(actor: string, headers: Iterable<Header>): Views {
   const wanted = key(actor)
   const all = [...headers]
-  const views: Views = { news: newsOf(actor, all).filter(one => one.queue === null || !isToRead(one, wanted)), now: [], later: [], waiting: [] }
+  const views: Views = { news: newsOf(actor, all).filter(one => (one.queue === null || !isToRead(one, wanted)) && !isOnlyNudged(one, wanted)), now: [], later: [], waiting: [] }
   for (const one of all) {
     const isCarrier = same(one.assignee, wanted)
     if (isCarrier && one.queue === 'now') views.now.push(one)
@@ -171,14 +182,14 @@ export function wakeOrder(a: Header, b: Header): number {
 // Ce qui rouvre une session arrêtée de cet acteur : du non-lu sur une demande ouverte qu'il porte, hors de
 // « plus tard » (elle vient d'arriver, est passée, rouverte, précisée, ou son rappel est venu à son jour), une
 // demande sans file (un yah plus ancien), ou un message (ou une clôture) non lu sur l'une de ses demandes
-// chez un autre (J'attends) ; jamais une info. Rend le fil qui passe en tête, ou undefined.
+// chez un autre (J'attends) ; jamais une info, ni une relance, qui s'adresse à une session ouverte. Rend le fil qui passe en tête, ou undefined.
 export function wakeCause(actor: string, headers: Iterable<Header>): Header | undefined {
   const wanted = key(actor)
   const causes: Header[] = []
   for (const one of headers) {
     if (one.kind !== 'demande') continue
     const isCarrier = same(one.assignee, wanted)
-    const isUnreadHere = one.status === 'ouverte' && one.queue !== 'later' && unreadBy(one, wanted) > 0
+    const isUnreadHere = one.status === 'ouverte' && one.queue !== 'later' && unreadBy(one, wanted) > 0 && !isOnlyNudged(one, wanted)
     if (isCarrier && (isUnsorted(one) || isUnreadHere)) causes.push(one)
     else if (same(one.author, wanted) && !isCarrier && unreadBy(one, wanted) > 0) causes.push(one)
   }

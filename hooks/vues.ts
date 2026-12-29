@@ -105,7 +105,7 @@ export async function screenOf($: any): Promise<{ mine: Task[]; news: Task[]; la
   }
   return {
     mine: views.now.filter(one => one.channel !== 'invite' || !!one.steps?.length).map(one => asTask(one, 'pending')),
-    news: views.news.map(one => asTask(one, 'pending')),
+    news: views.news.map(one => ({ ...asTask(one, 'pending'), ...(one.kind === 'info' ? { isInfo: true } : {}) })),
     later: views.later.map(one => asTask(one, 'pending')),
     awaited: views.waiting.map(one => ({ ...asTask(one, 'pending'), ...(one.assignee ? { carrier: one.assignee } : {}) })),
     band,
@@ -294,8 +294,9 @@ export async function takeReminder($: any): Promise<string | undefined> {
   R.isDue = false
   if (!views.now.length) return undefined
   const now = views.now.map((one, i) => `${i + 1}. ${one.starred ? '★ ' : ''}${isToRead(one, S.role!) ? 'à lire : ' : ''}n° ${one.id}${one.priority ? ` (${one.priority})` : ''} ${oneLine(one.subject, SUBJECT_MAX)}`)
+  const infos = views.news.filter(one => one.kind === 'info').length
   return `Rappel de tes tâches (« ${S.role} »), pour mémoire :\nMaintenant :\n${now.join('\n')}\n`
-    + `Nouvelles : ${views.news.length} · Plus tard : ${views.later.length} · J'attends : ${views.waiting.length} (outil task, action list).`
+    + `Nouvelles : ${views.news.length - infos}${infos ? ` · Infos : ${infos}` : ''} · Plus tard : ${views.later.length} · J'attends : ${views.waiting.length} (outil task, action list).`
 }
 
 // Ce qui attendait un tour, pour celui qui s'ouvre : dit une fois ; undefined s'il n'y a rien, ou en pause.

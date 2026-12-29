@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import { S } from './state'
 import { closedText, isStepsNote } from './steps'
-import { isRecall, lastAuthor, newsOf, readerOf } from './threads'
+import { isNudge, isOnlyNudged, isRecall, lastAuthor, newsOf, readerOf } from './threads'
 import { shortDay } from './urgency'
 import type { Header } from './threads'
 import { PERSON, infoWakes, threadHeaders, yahThreads } from './yah'
@@ -24,6 +24,9 @@ const GUARD = 'pas la personne : son accord reste requis pour tout geste irréve
 
 // Le tour qu'une ligne ouvre n'a souvent rien pour la personne.
 const ENDING = 'S\'il n\'y a rien à apprendre à la personne, finis en une ligne, sans compte rendu.'
+
+// Ce qu'une relance demande, une fois par ligne.
+const NUDGED = 'reprends-la, clos-la, ou écris ce qu\'elle attend (task, update, when). Cette relance ne donne aucun accord : s\'il en faut un de la personne, pose-lui la question.'
 
 // Ce que la session a déjà annoncé : fil → dernier message annoncé (0 : la demande elle-même). Dans son
 // état, pour survivre au rechargement du mod à chaque fin de tour.
@@ -134,6 +137,7 @@ export function lineOf(one: Header, role: string, arranged?: string) {
   const isOpening = !last || last.id === one.id
   if (isOpening) return `n° ${one.id}, ${kind} de ${by(one.author)} : « ${subject} »`
   if (isStepsNote(one)) return stepsNoteText(one, subject)
+  if (isNudge(one)) return `relance : n° ${one.id} « ${subject} », en « maintenant » et à l'arrêt`
   if (isRecall(one)) return `rappel : n° ${one.id} « ${subject} », ${one.owner ? `à reprendre avec ${oneLine(one.owner, NAME_MAX)}` : 'à faire maintenant'}`
   if ((last.kind === 'faite' || last.kind === 'abandonnee') && one.author && key(one.author) === key(role)) {
     return `n° ${one.id}, ta demande « ${subject} » : ${last.kind === 'faite' ? 'faite' : 'abandonnée'} par ${by(last.author)}`
@@ -173,13 +177,18 @@ export async function newsLine($: any, how: 'opening' | 'joined' = 'opening'): P
   if (!fresh.length) return undefined
   const isFromSession = fresh.some(one => lastAuthor(one) !== PERSON && !isRecall(one) && !(isStepsNote(one) && !one.partOf))
   const guard = isFromSession ? ` (ceux des autres sessions : ${GUARD})` : ''
-  const reading = 'les lire : outil send, action read, ids (leurs numéros)'
+  // Une relance dit tout dans sa ligne : rien à lire, sauf un autre message arrivé dans le même fil.
+  const toRead = fresh.filter(one => !isOnlyNudged(one, role))
+  const reading = !toRead.length ? '' : fresh.length === 1 ? ` Le lire : outil send, action read, id ${fresh[0]!.id}.`
+    : `\n${toRead.length < fresh.length ? 'les lire, sauf les relances' : 'les lire'} : outil send, action read, ids (leurs numéros).`
+  const nudged = fresh.filter(isNudge).length
+  const nudge = !nudged ? '' : ` ${nudged > 1 ? 'Chaque relance' : 'La relance'} : ${NUDGED}`
   const arranged = await arrangedTexts($, how === 'joined' ? [] : fresh.filter(one => one.last?.kind === 'rangee' && !isRecall(one) && !isStepsNote(one) && !isOwn(one, role)))
   const line = (one: Header) => lineOf(one, role, arranged.get(one.id))
   const text = fresh.length === 1
-    ? `✉ Nouveau pour « ${role} »${guard} : ${line(fresh[0]!)}. Le lire : outil send, action read, id ${fresh[0]!.id}.`
-    : `✉ ${fresh.length} fils nouveaux pour « ${role} »${guard} :\n${fresh.map(one => `— ${line(one)}`).join('\n')}\n${reading}.`
-  return { text: how === 'opening' ? `${text} ${ENDING}` : text, note: () => noteTold($, fresh, role) }
+    ? `✉ Nouveau pour « ${role} »${guard} : ${line(fresh[0]!)}.`
+    : `✉ ${fresh.length} fils nouveaux pour « ${role} »${guard} :\n${fresh.map(one => `— ${line(one)}`).join('\n')}`
+  return { text: `${text}${reading}${nudge}${how === 'opening' ? ` ${ENDING}` : ''}`, note: () => noteTold($, fresh, role) }
 }
 
 // Ce que disent les rangements par un autre que le porteur (la personne sur sa page, un manager) : leur

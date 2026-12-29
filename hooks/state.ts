@@ -75,6 +75,8 @@ export type Task = {
   createdAt: number; updatedAt: number; result?: string; answer?: string; notes?: { at: number; text: string }[]
   // Les réponses que la session propose à sa question (to_you), la recommandée d'abord.
   options?: string[]
+  // Une nouvelle qui ne demande rien : comptée et montrée à part, sous « Infos ».
+  isInfo?: boolean
   // Une question (to_you) : le texte final du tour où la session l'a posée, auquel elle renvoie
   // souvent (« dans ma réponse »). Pour l'affichage seul, dans la vue d'ensemble : jamais renvoyé à la session.
   context?: string

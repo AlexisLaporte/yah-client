@@ -71,6 +71,7 @@ const CASES: Record<string, [boolean, H]> = {
   plustardneuve: [false, demand('plustardneuve', { queue: 'later' })],
   rappel: [true, rangee(demand('rappel', {}, 'précisée'), null, 'rappel')],
   rappellu: [false, rangee(demand('rappellu', {}, 'lue'), null, 'rappel')],
+  relance: [false, ((h: H) => ({ ...h, last: { ...h.last, isNudge: true } }))(rangee(demand('relance', {}, 'précisée'), null, 'rappel'))],
   rappelowner: [true, rangee(demand('rappelowner', { queue: null, owner: 'Camille' }, 'précisée'), null, 'rappel')],
   ownerlu: [false, demand('ownerlu', { queue: null, owner: 'Camille' }, 'lue')],
   rangeeparmanager: [true, rangee(demand('rangeeparmanager', {}, 'précisée'), 'autre', 'session')],
@@ -138,6 +139,12 @@ check('neuve en tête, lue ensuite : ◐ sur la lue', out.line.includes(`○ ${s
 const more = demand('moi', { subject: 'Précisée' }, 'précisée')
 out = await show([more])
 check('message non lu sur une demande lue : en cours et dans Nouvelles', out.line.includes(`◐ ${short(more)}`) && !out.line.includes('à lire') && out.line.includes('1 nouvelle'), out.line)
+const notes = [1, 2].map(n => demand('moi', { kind: 'info', status: null, queue: null, assignee: null, subject: `Pour info ${n}` }))
+out = await show([more, ...notes])
+check('les infos à part, en gris', /1 nouvelle · 2 infos/.test(out.line) && nodes(out.folded).some(n => n.type === 'Text' && n.props.dimColor && text(n).includes('2 infos')), out.line)
+check('dépliée : les infos sous leur titre, les dernières', out.full.includes('Nouvelles 1') && out.full.includes('Infos 2') && out.full.includes('Nouvelles (1)') && out.full.indexOf('Infos (2)') > out.full.indexOf('Nouvelles (1)') && out.full.includes('Pour info 2'), out.full)
+out = await show([more])
+check('sans info : pas un mot d\'elles', !/info/i.test(out.line + out.full), out.full)
 const oldShape = demand('moi', { queue: null, rank: null })
 out = await show([oldShape])
 check('ancien serveur : demande sans file dans Nouvelles', out.line.includes('1 nouvelle') && T.mine.length === 0, out.line)
