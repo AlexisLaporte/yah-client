@@ -26,7 +26,7 @@ export type Text = { kind: TextKind; owner: string; version: number; body: strin
 // où il intervient en plus de la sienne (helps.ts) ; null ou absent : aucune, ou un yah qui ne connaît pas les équipes.
 export type Helps = { team: string; lead: string; group: string | null }
 export type ActorRow = { name: string; group: string | null; manager: string | null; status: 'active' | 'archived'; manages: boolean; formerNames?: string[]; groupAt?: number; team?: string | null; helps?: Helps | null }
-export type ProjectRow = { name: string; status: 'active' | 'archived'; folder: string | null }
+export type ProjectRow = { name: string; status: 'active' | 'archived'; folder: string | null; color?: string }
 // Une relève : le repère de yah (since), la dernière relève complète (fullAt), et ce qu'elle tient, par clé.
 export type Feed<T> = { since: number; fullAt: number; items: Record<string, T> }
 export type Releve = { source: string; texts: Feed<Text>; actors: Feed<ActorRow>; projects: Feed<ProjectRow> }

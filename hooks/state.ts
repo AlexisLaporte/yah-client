@@ -123,7 +123,7 @@ export type TaskPriority = (typeof PRIORITIES)[number]
 // fait dans l'ordre, sa première est en cours ; later attend un geste qui la passe en now.
 export type TaskList = { next: number; tasks: Task[]; unseen?: number[]; now: number[]; later: number[] }
 // La ligne sous l'invite (status.tsx).
-export type Status = { role?: string; group?: string; teams?: string; watched?: string; warn?: string; memory?: string; local?: string; mail?: string; mod?: string }
+export type Status = { role?: string; group?: string; groupColor?: string; teams?: string; watched?: string; warn?: string; memory?: string; local?: string; mail?: string; mod?: string }
 
 // Les outils du mod.
 export const WRITE_TOOL = 'send'

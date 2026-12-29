@@ -1,7 +1,7 @@
 import { archivedNamed, titleOf } from './cards'
 import { WATCHED_FILE } from './copies'
 import { LOCAL } from './local'
-import { readReleve } from './store'
+import { projectRow, readReleve } from './store'
 import { twinLabel, twinOf } from './twins'
 import { L, S } from './state'
 import type { Status } from './state'
@@ -12,11 +12,17 @@ import { modStatus } from './version'
 
 // ---------- Ligne sous l'invite ----------
 
+// Les couleurs que la personne donne au nom d'un groupe (color dans yah), dans leurs valeurs pour fond sombre, comme
+// la liste du centre. Une couleur que cette version ne connaît pas laisse le nom dans celle du texte.
+const GROUP_COLORS: Record<string, string> = { turquoise: '#00d7af', violet: '#af87ff', rose: '#ff87af', sable: '#d7af87', olive: '#d7d75f' }
+
 // La ligne sous l'invite : le rôle et le groupe de la session, ce que le site de yah en regarde, et une alerte
 // (rôle archivé, fiche introuvable, rôle tenu par une autre session). Les sessions qui
 // attendent la personne sont signalées par les titres d'onglets du terminal.
 export async function showStatus($: any) {
   const next: Status = { group: S.group }
+  const color = S.group && (await projectRow($, S.group))?.color
+  if (color) next.groupColor = GROUP_COLORS[color]
   // La conversation part du programme du direct ou, là où il ne tourne pas, de la session du bail (copies.ts).
   const live = await watchedHere($), { isLive } = live, isTalk = live.isTalk || (await isNoted($, WATCHED_FILE, 'talks'))
   if (isLive || isTalk) next.watched = `${isLive && isTalk ? 'écran et conversation regardés' : isTalk ? 'conversation regardée' : 'écran regardé'} sur le site de yah`
@@ -67,7 +73,7 @@ export function statusRow($: any, e: any) {
   const { Box, Text } = $.ui.resolve(e)
   const items: any[] = []
   if (L.status.role) items.push(<Text key="role"><Text dimColor>rôle </Text><Text bold>{L.status.role}</Text></Text>)
-  if (L.status.group) items.push(<Text key="group"><Text dimColor>groupe </Text>{L.status.group}</Text>)
+  if (L.status.group) items.push(<Text key="group"><Text dimColor>groupe </Text><Text color={L.status.groupColor}>{L.status.group}</Text></Text>)
   if (L.status.teams) items.push(<Text key="teams"><Text dimColor>équipe </Text>{L.status.teams}</Text>)
   if (L.status.watched) items.push(<Text key="watched" color="warning">◉ {L.status.watched}</Text>)
   if (L.status.warn) items.push(<Text key="warn" color="warning">⚠ {L.status.warn}</Text>)

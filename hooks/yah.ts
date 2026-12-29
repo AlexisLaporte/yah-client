@@ -1368,7 +1368,7 @@ function takeActor(raw: any): Taken<ActorRow> {
 
 function takeProject(raw: any): Taken<ProjectRow> {
   if (!isGroup(raw?.name) || (raw.status !== 'active' && raw.status !== 'archived') || !(raw.folder === null || typeof raw.folder === 'string')) return undefined
-  return [raw.name, { name: raw.name, status: raw.status, folder: raw.folder }]
+  return [raw.name, { name: raw.name, status: raw.status, folder: raw.folder, ...(typeof raw.color === 'string' ? { color: raw.color } : {}) }]
 }
 
 // Une route, depuis le repère de sa part du cache, ou depuis 0 quand la relève complète est due. replaces : les

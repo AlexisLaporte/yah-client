@@ -46,6 +46,18 @@ await run(async () => {
   const before = await told(semis), quiet = await told(plain), otherBefore = await told(other)
   check('sans seconde équipe : un superviseur, et rien d\'autre', part(before.book, 'Ton superviseur').includes('- serre cto (') && !/interviens|deux chefs|chef de/.test(before.book + before.card), before.book)
 
+  // ---------- La couleur que la personne donne au nom du groupe ----------
+  const colorOf = async () => {
+    await here.pull(semis); await line()
+    const find = (node: any): any => node == null || typeof node !== 'object' ? undefined : words(node) === 'serre' && node.props.color ? node.props.color : [node.children].flat(Infinity).map(find).find(Boolean)
+    return find(status.statusRow({ ui: { resolve: () => ({ Box: 'Box', Text: 'Text' }) } }, {}))
+  }
+  const paint = async (color: string | null) => (await send('PUT', '/projects/serre/color', { color }, { 'Yah-Surface': 'centre' })).status
+  check('sans couleur choisie : le nom du groupe est dans celle du texte', (await colorOf()) === undefined, await colorOf())
+  check('la couleur choisie dans le centre : le nom du groupe la prend', (await paint('violet')) === 200 && (await colorOf()) === '#af87ff', await colorOf())
+  check('elle ne change rien à ses consignes', JSON.stringify(await told(semis)) === JSON.stringify(before), (await told(semis)).book)
+  check('retirée : comme avant', (await paint(null)) === 200 && (await colorOf()) === undefined, await colorOf())
+
   // ---------- Il intervient dans l'équipe d'un autre groupe ----------
   await put('serre semis', { helps: 'jardin' })
   await here.pull(semis)
