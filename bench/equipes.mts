@@ -38,6 +38,11 @@ await run(async () => {
   adopt('serre', 'jardin')
   const semis = await start('serre semis'), own = await start('serre cto'), other = await start('jardin cto'), plain = await start('serre eau')
   await here.pull(semis)
+  // La ligne sous l'invite de la première session, telle qu'elle se dessine.
+  const dir = `${here.B}/processus-1/hooks`, status = await import(`${dir}/status.tsx`)
+  const words = (node: any): string => node == null || node === false ? '' : typeof node === 'object' ? [node.children].flat(Infinity).map(words).join('') : String(node)
+  const line = async () => { await status.showStatus(semis.$); return words(status.statusRow({ ui: { resolve: () => ({ Box: 'Box', Text: 'Text' }) } }, {})) }
+  check('ligne du bas, une seule équipe : rien de plus', !/équipe|aussi dans/.test(await line()), await line())
   const before = await told(semis), quiet = await told(plain), otherBefore = await told(other)
   check('sans seconde équipe : un superviseur, et rien d\'autre', part(before.book, 'Ton superviseur').includes('- serre cto (') && !/interviens|deux chefs|chef de/.test(before.book + before.card), before.book)
 
@@ -47,6 +52,7 @@ await run(async () => {
   const first = await told(semis), asked = here.seen.contexts
   await here.pull(semis)
   const again = await told(semis)
+  check('ligne du bas : son équipe, et celle où il intervient aussi', (await line()).includes('équipe serre, aussi dans jardin'), await line())
   check('ses consignes ne changent qu\'une fois', first.book !== before.book && again.book === first.book && again.card === first.card && here.seen.contexts === asked)
   const chiefs = part(first.book, 'Tes deux chefs')
   check('ses deux chefs, chacun avec ce qu\'il décide', chiefs.includes('- serre cto (serre, manager) — tu tiens serre cto. · chef de ton équipe « serre » : il tient ta fiche et ta façon de travailler')
@@ -83,6 +89,7 @@ await run(async () => {
   await put('serre semis', { helps: null })
   await here.pull(semis)
   check('retiré : ses consignes d\'avant', JSON.stringify(await told(semis)) === JSON.stringify(before), (await told(semis)).book)
+  check('retiré : la ligne du bas ne le dit plus', !(await line()).includes('aussi dans'), await line())
   const path = here.base + '/yah/releve.json', cache = readJson(path)
   for (const one of Object.values(cache.actors.items) as any[]) { delete one.team; delete one.helps }
   fs.writeFileSync(path, JSON.stringify(cache)); fs.utimesSync(path, 1, 1)

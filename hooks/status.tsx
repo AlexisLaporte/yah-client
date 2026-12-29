@@ -23,6 +23,8 @@ export async function showStatus($: any) {
   if (S.fiche) {
     const title = titleOf(S.fiche)
     next.role = `${key(title) === key(S.fiche.name) ? title : `${title} (${S.fiche.name})`}${S.fiche.isManager ? ' · manager' : ''}`
+    // Celui qui n'est que dans une équipe n'a rien à y lire : son groupe le situe.
+    if (S.fiche.helps) next.teams = `${S.fiche.team ? `${S.fiche.team}, ` : ''}aussi dans ${S.fiche.helps.team}`
     const twin = await twinOf($, S.fiche.name)
     if (S.heldBy) next.warn = `conversation déjà ouverte par le processus ${S.heldBy} : celle-ci ne s'inscrit pas`
     else if (twin) next.warn = `aussi tenu par ${twinLabel(twin)}`
@@ -66,6 +68,7 @@ export function statusRow($: any, e: any) {
   const items: any[] = []
   if (L.status.role) items.push(<Text key="role"><Text dimColor>rôle </Text><Text bold>{L.status.role}</Text></Text>)
   if (L.status.group) items.push(<Text key="group"><Text dimColor>groupe </Text>{L.status.group}</Text>)
+  if (L.status.teams) items.push(<Text key="teams"><Text dimColor>équipe </Text>{L.status.teams}</Text>)
   if (L.status.watched) items.push(<Text key="watched" color="warning">◉ {L.status.watched}</Text>)
   if (L.status.warn) items.push(<Text key="warn" color="warning">⚠ {L.status.warn}</Text>)
   if (L.status.mail) items.push(<Text key="mail" color="warning">✉ {L.status.mail}</Text>)
