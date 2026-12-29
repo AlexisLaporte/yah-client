@@ -10,7 +10,7 @@ import { groupOf, loadIdentity } from './identity'
 import { LINE_HEAD, isLineTurn } from './fils'
 import { WAKE, defaultMaxOpen, threshold } from './wake'
 import { hasTools, refreshTools, startTools, toolCall } from './outils'
-import { NO_ANSWER, bandAct, commentThread, noteCompacted, noteStart, noteTurnEnd, shortNumber, submitWithNews, takeQuietNews, takeReminder } from './vues'
+import { DONE, NO_ANSWER, bandAct, commentThread, noteCompacted, noteStart, isConfided, noteTurnEnd, shortNumber, submitWithNews, takeQuietNews, takeReminder } from './vues'
 import { goPrompt } from './go'
 import { H, HISTORY_COMMAND, closeHistory, historyLines, moveHistory, openHistory, searchHistory, toggleExchange } from './historique'
 import { LOCAL } from './local'
@@ -95,7 +95,7 @@ function bandLetter(e: any): BandLetter | undefined {
 function bandText(task: Task) {
   const asked = task.description ?? task.subject
   const said = task.status === 'to_read' && task.answer ? task.answer : task.result ?? ''
-  return { asked, said, saidLabel: task.status === 'to_you' ? 'Sa question' : 'Sa réponse' }
+  return { asked, said, saidLabel: task.status !== 'to_you' ? 'Sa réponse' : isConfided(task) ? 'Sa demande' : 'Sa question' }
 }
 
 // La phrase qui compte, seule dans le bandeau (le reste : la vue d'ensemble) : pour une question, la
@@ -333,14 +333,14 @@ async function bandCancel($: any) {
 
 // Répondre, écarter ou « Lu » : la réponse part à la session. La vue passe à la suivante,
 // et se ferme une fois plus rien en attente ni à relire.
-async function bandAnswer($: any, id: number, answer: string | undefined) {
+async function bandAnswer($: any, id: number, answer: string | undefined, isDone = false) {
   const held = T.band.find(one => one.id === id)?.held
   if (held) {
     $.ui.toast(held)
     return
   }
   try {
-    await bandAct($, id, answer)
+    await bandAct($, id, answer, isDone)
   } catch (err: any) {
     $.ui.toast(err?.message ?? String(err))
     return
@@ -391,24 +391,26 @@ function bandChoices(task: Task) {
   return task.status === 'to_you' ? (task.options ?? []) : ['Lu']
 }
 
-// Les chiffres des boutons de réponse, pour l'aide : « 1, 2 ou 9 » (9 : écarter).
+// Une tâche confiée à la personne, à faire ; sinon une question, à décider, ou une information.
+function isTodo(task: Task) {
+  return task.status === 'to_you' && isConfided(task)
+}
+
+// Les chiffres des boutons de réponse, pour l'aide : « 1, 2 ou 9 » (8 : c'est fait, d'une tâche ; 9 : écarter, sauf à deux).
 function answerDigits(task: Task) {
-  const digits = bandChoices(task).map((_, at) => String(at + 1))
-  if (task.isShared) return digits.join(', ')
-  return digits.length ? `${digits.join(', ')} ou 9` : '9'
+  const digits = [...bandChoices(task).map((_, at) => String(at + 1)), ...(isTodo(task) ? ['8'] : []), ...(task.isShared ? [] : ['9'])]
+  return digits.length > 1 ? `${digits.slice(0, -1).join(', ')} ou ${digits.at(-1)}` : digits[0]!
 }
 
 // L'aide du champ de réponse, et de la vue sur une question : « 1, 2 ou 9 : ce bouton (champ vide) ; … ».
 function answerHelp(task: Task) {
-  if (task.held) return task.held
-  const digits = answerDigits(task)
-  return digits ? `${digits} : ce bouton (champ vide) ; sinon ta réponse, puis Entrée` : 'Ta réponse, puis Entrée'
+  return task.held ?? `${answerDigits(task)} : ce bouton (champ vide) ; sinon ta réponse, puis Entrée`
 }
 
 // Ce que fait le bouton de ce chiffre sur une question ou une information (sa touche : Maj+chiffre ;
 // le chiffre seul dans le bandeau qui a le clavier, ou dans la vue, son champ vide ; ou le chiffre
-// tapé dans son champ puis Entrée) : 1, 2, 3 les réponses, 7 la suivante, 9 écarter ; undefined si
-// aucun bouton ne le porte (0 et 8 n'en portent plus). Les mêmes dans le bandeau et dans la vue
+// tapé dans son champ puis Entrée) : 1, 2, 3 les réponses, 7 la suivante, 8 « c'est fait » d'une tâche,
+// 9 écarter ; undefined si aucun bouton ne le porte. Les mêmes dans le bandeau et dans la vue
 // d'ensemble (isBig). Répondre, agrandir et annuler ont des lettres (letterAction).
 function digitAction($: any, task: Task, digit: number, isBig: boolean): (() => Promise<unknown>) | undefined {
   if (digit === 7) {
@@ -418,7 +420,9 @@ function digitAction($: any, task: Task, digit: number, isBig: boolean): (() => 
   }
   if (task.held) return undefined
   // Toujours là : la personne peut ne pas répondre ; la session l'apprend et ne repose pas la question.
-  // À deux, écarter abandonnerait le travail de la session : la personne clôt sur la page.
+  // À deux, écarter abandonnerait le travail de la session. « C'est fait » a un autre chiffre : 9, par
+  // habitude, la clorait sans qu'elle le veuille.
+  if (digit === 8 && isTodo(task)) return () => bandAnswer($, task.id, undefined, true)
   if (digit === 9 && task.isShared) return undefined
   if (digit === 9) return () => bandAnswer($, task.id, task.status === 'to_you' ? NO_ANSWER : undefined)
   const label = digit >= 1 ? bandChoices(task)[digit - 1] : undefined
@@ -447,8 +451,8 @@ async function bandSubmit($: any, task: Task, value: string, isBig: boolean) {
 const ANSWER_ROWS = 2
 
 // Les boutons d'une question ou d'une information : ses réponses, puis « E. Répondre », « A. Agrandir »
-// (pas dans la vue d'ensemble, déjà agrandie), « C. Annuler », « 7. Suivante » et « 9. Écarter » ; les
-// mêmes dans le bandeau et dans la vue d'ensemble (isBig), qui seule a le champ de réponse.
+// (pas dans la vue d'ensemble, déjà agrandie), « C. Annuler », « 7. Suivante », « 8. C'est fait » (une tâche)
+// et « 9. Écarter » (sauf à deux) ; les mêmes dans le bandeau et dans la vue d'ensemble (isBig), qui seule a le champ de réponse.
 function bandControls($: any, e: any, task: Task, isBig: boolean) {
   const { Box, Button, Input, Text } = $.ui.resolve(e)
   const press = (digit: number) => () => void digitAction($, task, digit, isBig)?.()
@@ -473,6 +477,7 @@ function bandControls($: any, e: any, task: Task, isBig: boolean) {
       {!isBig && <Button key="band:big" hotkey="a" label="A. Agrandir" onPress={() => void toggleOverview($)} />}
       <Button key="band:cancel" hotkey="c" label="C. Annuler" onPress={() => void bandCancel($)} />
       {T.band.length > 1 && <Button key="band:next" hotkey="7" label="7. Suivante" onPress={press(7)} />}
+      {isTodo(task) && <Button key="band:done" hotkey="8" label={`8. ${DONE}`} onPress={press(8)} />}
       {!task.isShared && <Button key="band:drop" hotkey="9" label="9. Écarter" onPress={press(9)} />}
     </Box>,
     isBig && <Input key={field} autoFocus label="Réponse" rows={ANSWER_ROWS}
@@ -600,9 +605,23 @@ async function unfoldedAction($: any, e: any, site: KeySite): Promise<(() => Pro
   return async () => { void work().catch((err: any) => $.ui.toast(err?.message ?? String(err))) }
 }
 
-// Le compteur du bandeau : « T'attend », et la place de la tâche montrée s'il y en a plusieurs.
-function bandHead() {
-  return T.band.length > 1 ? `T'attend · ${T.bandAt + 1}/${T.band.length}` : 'T\'attend'
+// Les parties de ce qui attend la personne, sous les mots du site, dans l'ordre du bandeau (screenOf).
+const BAND_PARTS = [
+  { title: 'à décider', has: (task: Task) => task.status === 'to_you' && !isTodo(task) },
+  { title: 'à faire', has: isTodo },
+  { title: 'à lire', has: (task: Task) => task.status === 'to_read' },
+]
+
+// Le compteur du bandeau : « T'attend, à faire », et la place de la tâche montrée s'il y en a plusieurs.
+function bandHead(task: Task) {
+  const head = `T'attend, ${BAND_PARTS.find(part => part.has(task))!.title}`
+  return T.band.length > 1 ? `${head} · ${T.bandAt + 1}/${T.band.length}` : head
+}
+
+// Ce qu'est un élément du bandeau, et d'où vient une tâche.
+function bandKind(task: Task) {
+  if (task.status !== 'to_you') return 'Information'
+  return !isTodo(task) ? 'Question' : task.isShared ? 'Tâche à deux, à ton tour' : 'Tâche pour toi'
 }
 
 // Une ligne d'un panneau : un clic la choisit. Une réponse à relire tient en une ligne :
@@ -717,7 +736,7 @@ function idleLine($: any, e: any) {
 function paneRow($: any, e: any, item: PaneItem, isOn: boolean, today: string) {
   const { Box, Text, Button } = $.ui.resolve(e)
   const { task } = item
-  const mark = item.kind === 'band' ? (task.status === 'to_you' ? '?' : '✎') : item.kind === 'reread' ? '↩' : currentTask()?.id === task.id ? '◐' : '○'
+  const mark = item.kind === 'band' ? (isTodo(task) ? '□' : task.status === 'to_you' ? '?' : '✎') : item.kind === 'reread' ? '↩' : currentTask()?.id === task.id ? '◐' : '○'
   const carrier = item.kind === 'awaited' && task.carrier ? ` · chez ${task.carrier}` : ''
   const said = item.kind === 'reread' ? bandText(task).said : ''
   const subject = item.kind === 'reread' ? `(${hhmm(task.createdAt)}) ${task.subject}${said ? ` → ${bandGist(task, said)}` : ''}` : task.subject
@@ -736,9 +755,9 @@ function paneRow($: any, e: any, item: PaneItem, isOn: boolean, today: string) {
 // son numéro, et ↑ pour revenir s'il n'est pas le premier (« Réponse à relire 1 sur 1 · #103 · ↑ pour revenir »).
 function paneWhere($: any, e: any, item: PaneItem, items: PaneItem[]) {
   const { Text } = $.ui.resolve(e)
-  const same = items.filter(one => one.kind === item.kind)
+  const same = items.filter(one => one.kind === item.kind && (item.kind !== 'band' || bandKind(one.task) === bandKind(item.task)))
   const what = item.kind === 'reread' ? 'Réponse à relire' : isTaskItem(item) ? TASK_PARTS.find(part => part.kind === item.kind)!.title
-    : item.task.status === 'to_you' ? 'Question' : 'Information'
+    : bandKind(item.task)
   const back = items.indexOf(item) > 0 ? ' · ↑ pour revenir' : ''
   return (
     <Text key={`pane:where:${item.key}`}>
@@ -848,10 +867,11 @@ async function bandPane($: any, e: any) {
   const today = dayOf(await $.clock.now())
   return (
     <Box flexDirection="column">
-      {band.length
-        ? <Text bold color="warning">T'attend ({band.length})</Text>
-        : <Text bold color="success">Rien ne t'attend.</Text>}
-      {paneRows($, e, band, items, current, today)}
+      {!band.length && <Text bold color="success">Rien ne t'attend.</Text>}
+      {BAND_PARTS.flatMap(part => {
+        const rows = band.filter(one => part.has(one.task))
+        return rows.length ? [<Text key={`pane:part:${part.title}`} bold color="warning">T'attend, {part.title} ({rows.length})</Text>, ...paneRows($, e, rows, items, current, today)] : []
+      })}
       {reread.length > 0 && <Box marginTop={1}><Text bold>Réponses à relire ({reread.length})</Text></Box>}
       {paneRows($, e, reread, items, current, today)}
       {TASK_PARTS.flatMap(part => {
@@ -1497,8 +1517,8 @@ export const register: Register = (on, options) => {
         {T.reread.length > 0 && <Text dimColor>{T.reread.length} {T.reread.length > 1 ? 'réponses' : 'réponse'} à relire : {OVERVIEW_KEY}</Text>}
         {task && text && !isHidden && (
           <Box flexDirection="column" borderStyle="round" borderColor="warning" paddingX={1}>
-            <Text wrap="truncate-end" maxLines={1}><Text bold color="warning">{bandHead()}</Text> · {numberOf($, e, task.id)} <Text bold>{clip(task.subject, 300)}</Text></Text>
-            {text.said && <Text maxLines={BAND_LINES}>{bandGist(task, text.said)}</Text>}
+            <Text wrap="truncate-end" maxLines={1}><Text bold color="warning">{bandHead(task)}</Text> · {numberOf($, e, task.id)} <Text bold>{clip(task.subject, 300)}</Text></Text>
+            {(text.said || isTodo(task)) && <Text maxLines={BAND_LINES}>{isTodo(task) ? <Text dimColor>{bandKind(task)}{text.said ? ' · ' : ''}</Text> : null}{text.said ? bandGist(task, text.said) : null}</Text>}
             {bandControls($, e, task, false)}
           </Box>
         )}

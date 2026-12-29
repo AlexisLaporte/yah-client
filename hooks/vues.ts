@@ -78,15 +78,17 @@ async function elsewhere($: any, place: BandPlace, isInfo: boolean): Promise<str
   return `${from} : ${gesture} sur ${await boitePage($)}.`
 }
 
+const bandRank = (one: Header) => (one.kind !== 'demande' ? 2 : isConfided(one) ? 1 : 0)
+
 // Ce que l'affichage montre d'un rôle : ses tâches en « maintenant » (hors demandes tapées, qui sont le
 // tour lui-même, sauf découpées ou à deux : elles lui survivent), ses Nouvelles, son « plus tard », son « J'attends » (avec le rôle qui porte chacune),
-// et le bandeau (questions d'abord, puis infos).
+// et le bandeau (à décider, à faire, puis à lire).
 export async function screenOf($: any): Promise<{ mine: Task[]; news: Task[]; later: Task[]; awaited: Task[]; band: Task[] } | undefined> {
   if (!S.role) return undefined
   const views = viewsOf(S.role, await threadHeaders($))
   const contexts = await read($, askedContexts)
   const pending = await read($, pendingBand)
-  const asked = (await forPerson($)).sort((a, b) => Number(b.kind === 'demande') - Number(a.kind === 'demande') || a.id - b.id)
+  const asked = (await forPerson($)).sort((a, b) => bandRank(a) - bandRank(b) || a.id - b.id)
   const band = await Promise.all(asked.map(async one => {
       const body = bodies.get(one.id)
       const held = await heldOf($, one, body, pending.find(item => item.id === one.id))
@@ -135,7 +137,7 @@ export const NO_ANSWER = 'pas de réponse : la personne a écarté la question. 
 // yah/file dit sa perte si la session se ferme avant.
 type BandGesture = {
   id: number; key: string; at: number; subject: string; said: string; upTo: number
-  gesture: 'read' | 'choice' | 'close'; choice?: number; status?: 'faite' | 'abandonnee'; result?: string; version?: number
+  gesture: 'read' | 'choice' | 'close'; choice?: number; status?: 'faite' | 'abandonnee'; result?: string; version?: number; isFinal?: boolean
 }
 const pendingBand = atom({ plugin: 'yah', key: 'pendingBand' } as const, [] as BandGesture[], { shape: 'pending-band-1' })
 // Au-delà, yah peut avoir oublié sa clé (7 jours) : le geste est abandonné, et dit.
@@ -149,7 +151,7 @@ function sendGesture($: any, one: BandGesture): Promise<Header | void> {
   if (one.gesture === 'read') return yahThreadRead($, one.id, one.upTo, 'bandeau')
   if (one.gesture === 'choice') return writeThread($, one.id, { choice: one.choice, upTo: one.upTo }, options)
   if (one.version === undefined) throw new Error(`n° ${one.id} : clôture gardée sans sa version.`)
-  return closeThread($, one.id, one.status!, one.result!, { ...options, version: one.version, upTo: one.upTo })
+  return closeThread($, one.id, one.status!, one.result!, { ...options, version: one.version, upTo: one.upTo, isFinal: one.isFinal })
 }
 
 async function keepGesture($: any, one: BandGesture) {
@@ -198,9 +200,19 @@ async function trySend($: any, one: BandGesture): Promise<boolean> {
   return true
 }
 
-// Lu (une info), répondu (un choix ou un texte libre) ou écarté (NO_ANSWER) : le geste part à yah, canal
-// bandeau, puis la réponse à la session, comme un tour.
-export async function bandAct($: any, id: number, answer: string | undefined) {
+// Ce que la personne dit d'une tâche confiée qu'elle clôt, et ce que yah en garde, comme sur le site. À deux, sans
+// isFinal, sa réponse rendrait le tour à la session.
+export const DONE = "C'est fait"
+const DONE_RESULT = 'Fait.'
+
+// Une demande à la personne est une tâche à faire, si elle est à deux ou sans réponses proposées ; sinon, une question à décider.
+export function isConfided(one: { isShared?: boolean; partner?: unknown; options?: string[] | null }): boolean {
+  return !!one.isShared || !!one.partner || !one.options?.length
+}
+
+// Lu (une info), répondu (un choix ou un texte libre), écarté (NO_ANSWER) ou fait (isDone, une tâche) : le
+// geste part à yah, canal bandeau, puis la réponse à la session, comme un tour.
+export async function bandAct($: any, id: number, answer: string | undefined, isDone = false) {
   const header = (await forPerson($)).find(one => one.id === id)
   if (!header) throw new Error(`${shortNumber(id)} n'est plus au bandeau.`)
   // Le texte montré, et le dernier message qu'il couvre : la réponse ne couvre que lui.
@@ -209,17 +221,20 @@ export async function bandAct($: any, id: number, answer: string | undefined) {
   const refused = await elsewhere($, body.place, header.kind === 'info')
   if (refused) throw new Error(refused)
   if ((await read($, pendingBand)).some(one => one.id === id)) throw new Error(`Ta réponse au ${shortNumber(id)} attend encore yah : elle repart seule.`)
-  if (header.partner && answer === NO_ANSWER) throw new Error(`Une demande à deux ne s'écarte pas d'ici : réponds, ou clos-la sur ${await boitePage($)}.`)
+  if (header.partner && answer === NO_ANSWER) throw new Error(`Une demande à deux ne s'écarte pas d'ici : réponds, ou « 8. ${DONE} » pour la clore.`)
+  if (isDone && !(header.kind === 'demande' && isConfided(header))) throw new Error(`Le ${shortNumber(id)} n'est pas une tâche : choisis une réponse, ou écarte-la.`)
   const base = { id, key: crypto.randomUUID(), at: await $.clock.now(), subject: oneLine(header.subject, SUBJECT_MAX), upTo: body.last }
   // Le bouton choisi, par sa place parmi ceux que le bandeau montre.
   const choice = answer === undefined ? -1 : optionsOf(header).indexOf(answer)
   const one: BandGesture = header.kind === 'info'
     ? { ...base, gesture: 'read', said: 'Lu' }
-    : answer === undefined || answer === NO_ANSWER
-      ? { ...base, gesture: 'close', said: NO_ANSWER, status: 'abandonnee', result: 'écartée sans réponse', version: header.version }
-      : choice >= 0
-        ? { ...base, gesture: 'choice', said: answer, choice }
-        : { ...base, gesture: 'close', said: answer, status: 'faite', result: answer, version: header.version }
+    : isDone
+      ? { ...base, gesture: 'close', said: DONE, status: 'faite', result: DONE_RESULT, version: header.version, ...(header.partner ? { isFinal: true } : {}) }
+      : answer === undefined || answer === NO_ANSWER
+        ? { ...base, gesture: 'close', said: NO_ANSWER, status: 'abandonnee', result: 'écartée sans réponse', version: header.version }
+        : choice >= 0
+          ? { ...base, gesture: 'choice', said: answer, choice }
+          : { ...base, gesture: 'close', said: answer, status: 'faite', result: answer, version: header.version }
   if (!(await trySend($, one))) $.ui.toast(`yah ne répond pas : ta réponse au ${shortNumber(id)} est gardée ici et repart seule ; le bandeau la montre en attente.`)
 }
 

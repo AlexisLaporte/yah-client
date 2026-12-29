@@ -1117,9 +1117,9 @@ export function writeThread($: any, id: number, message: { text?: string; choice
 }
 // yah exige la version lue (If-Match) pour clore un fil : 428 sans elle.
 // upTo : pour la personne (canal bandeau), le dernier message qu'elle avait sous les yeux.
-export function closeThread($: any, id: number, status: 'faite' | 'abandonnee', result: string, options: { channel?: 'bandeau'; version: number; idempotencyKey?: string; upTo?: number }) {
-  const { upTo, ...rest } = options
-  return threadGesture($, 'POST', `/threads/${id}/close`, { status, result, ...(upTo !== undefined ? { upTo } : {}) }, rest)
+export function closeThread($: any, id: number, status: 'faite' | 'abandonnee', result: string, options: { channel?: 'bandeau'; version: number; idempotencyKey?: string; upTo?: number; isFinal?: boolean }) {
+  const { upTo, isFinal, ...rest } = options
+  return threadGesture($, 'POST', `/threads/${id}/close`, { status, result, ...(upTo !== undefined ? { upTo } : {}), ...(isFinal ? { isFinal } : {}) }, rest)
 }
 export function reopenThread($: any, id: number, text: string, options: { idempotencyKey?: string } = {}) {
   return threadGesture($, 'POST', `/threads/${id}/reopen`, { text }, options)

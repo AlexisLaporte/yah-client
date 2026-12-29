@@ -531,6 +531,45 @@ try {
       if (who === 'tapée') check('à deux, tapée : seul le tour qui revient s\'annonce, pas sa fin', !ended, ended)
       await outils.sendTool($, { action: 'read', id })
     }
+    // Les réponses proposées pour un tour, puis « C'est fait ».
+    if (taskDef.inputSchema.properties.options) {
+      const id = num(await outils.taskTool($, { action: 'create', subject: 'Choisir le bois' }))
+      await outils.taskTool($, { action: 'update', id, turn: 'personne', result: 'Chêne ou pin ?', options: ['Chêne', 'Pin'] })
+      check('à deux, réponses proposées : au bandeau', JSON.stringify((await inBand(id))?.options) === '["Chêne","Pin"]', T.band)
+      submitted.length = 0
+      const refused = await refusal(() => vues.bandAct($, id, 'Pin'))
+      await sleep(300)
+      let seen = await thread(id)
+      check('à deux, réponses proposées : le choix rend le tour, sans clore', !refused && seen.status === 'ouverte' && low(seen.assignee) === ROLE && submitted.some(x => x.includes(`n° ${id}`) && x.includes('Pin')), { refused, seen, submitted })
+      await give(id, 'Je l\'ai posé, ça va ?')
+      check('à deux, tour suivant sans réponse proposée : celles d\'avant ont disparu', !(await inBand(id))?.options?.length, T.band)
+      submitted.length = 0
+      const closed = await refusal(() => vues.bandAct($, id, undefined, true))
+      await sleep(300)
+      seen = await thread(id)
+      check('à deux, « C\'est fait » : close, et la session l\'apprend une fois', !closed && seen.status === 'faite' && submitted.filter(x => x.includes(`n° ${id}`) && x.includes("C'est fait")).length === 1 && !submitted.some(x => x.includes('reprends-la')), { closed, seen, submitted })
+      check('à deux, « C\'est fait » : ni bandeau, ni annonce de plus', !(await inBand(id)) && !(await lineAbout(id)), T.band)
+      const alone = num(await outils.askTool($, { action: 'ask', subject: 'Une question', text: 'Oui ?', options: ['Oui', 'Non'], priority: 'P3', about: 'essai-question-seule' }))
+      await inBand(alone)
+      const wrong = await refusal(() => vues.bandAct($, alone, undefined, true))
+      check('une question ordinaire ne se clôt pas par « C\'est fait »', !!wrong && (await thread(alone)).status === 'ouverte', wrong)
+      await vues.bandAct($, alone, 'Oui')
+      await sleep(300)
+    }
+    // Une tâche confiée à la personne seule : sans réponses proposées.
+    // L'outil ask impose ses réponses : celle-ci naît par l'API, depuis cette session.
+    const errand = Number(((await yah.openThread($, { kind: 'demande', to: { actor: PERSON }, subject: 'Signer le devis', text: 'Il est dans ta boîte.' } as any)) as any).id)
+    const asked = num(await outils.askTool($, { action: 'ask', subject: 'Quel devis ?', text: 'A ou B ?', options: ['A', 'B'], priority: 'P3', about: 'essai-question-apres' }))
+    await inBand(errand)
+    const at = (id: number) => T.band.findIndex((x: any) => x.id === id)
+    check('à décider passe avant à faire, même arrivée après', at(asked) >= 0 && at(asked) < at(errand), T.band.map((x: any) => x.id))
+    submitted.length = 0
+    const undone = await refusal(() => vues.bandAct($, errand, undefined, true))
+    await sleep(300)
+    const signed = await thread(errand)
+    check('une tâche pour toi, « C\'est fait » : close, avec « Fait. », et la session l\'apprend', !undone && signed.status === 'faite' && JSON.stringify(signed.messages.at(-1)).includes('Fait.') && submitted.some(x => x.includes(`n° ${errand}`) && x.includes("C'est fait")), { undone, signed, submitted })
+    await vues.bandAct($, asked, 'A')
+    await sleep(300)
   }
 
   // ---------- La relève incrémentale ----------
