@@ -14,7 +14,9 @@ import { modStatus } from './version'
 
 // Les couleurs que la personne donne au nom d'un groupe (color dans yah), dans leurs valeurs pour fond sombre, comme
 // la liste du centre. Une couleur que cette version ne connaît pas laisse le nom dans celle du texte.
-const GROUP_COLORS: Record<string, string> = { turquoise: '#00d7af', violet: '#af87ff', rose: '#ff87af', sable: '#d7af87', olive: '#d7d75f' }
+const GROUP_COLORS: Record<string, string> = {
+  rouge: '#ff5f5f', orange: '#ff8700', olive: '#d7d75f', vert: '#87d787', turquoise: '#00d7af', bleu: '#5f87ff', violet: '#af87ff', rose: '#ff87af', sable: '#d7af87',
+}
 
 // La ligne sous l'invite : le rôle et le groupe de la session, ce que le site de yah en regarde, et une alerte
 // (rôle archivé, fiche introuvable, rôle tenu par une autre session). Les sessions qui
