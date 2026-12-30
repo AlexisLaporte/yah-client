@@ -262,6 +262,9 @@ check('annonce : aussi pour une demande tapée, sans appel à yah', (await fils.
   check('réveil, réglage allumé : ce que la personne adresse à un tiers le rouvre', press(third, true) === 'now' && woken(third, true))
   check('réveil, réglage éteint : un tiers n\'est pas rouvert', !woken(third, false) && press(third, false) !== 'now')
   check('réveil, réglage allumé : un message sans destinataire ne rouvre pas un tiers', !woken({ ...third, readers: [{ actor: 'moi', upTo: 4, unread: 1 }] }, true))
+  const shared = { ...asked, author: 'autre', assignee: 'personne', partner: 'moi', last: { id: 5, kind: 'message', author: 'personne' } }
+  check('réveil, réglage allumé : la personne écrit à son tour d\'une tâche à deux, l\'agent est rouvert', woken(shared, true) && !woken(shared, false))
+  check('réveil, réglage allumé : à son tour, un message d\'agent ne rouvre pas le partenaire', !woken({ ...shared, last: { id: 5, kind: 'message', author: 'autre' } }, true))
   check('bandeau : sans passage, la machine qui a ouvert le fil', placeOf([]).machine === 'ici' && !placeOf([]).isPassed)
   check('bandeau : passée à la personne d\'une autre machine, il vaut là-bas', placeOf([by({})]).machine === 'ailleurs' && placeOf([by({})]).isPassed)
   check('bandeau : le dernier passage l\'emporte', placeOf([by({}), by({ id: 3, machine: 'ici' })]).machine === 'ici')

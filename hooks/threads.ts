@@ -243,7 +243,11 @@ export function wakeCause(actor: string, headers: Iterable<Header>, isTurnOnly =
     const isCarrier = same(one.assignee, wanted)
     const isUnread = unreadBy(one, wanted) > 0
     const isUnreadHere = one.status === 'ouverte' && isUnread && !isOnlyNudged(one, wanted) && (one.queue !== 'later' || lastAuthor(one) === PERSON)
-    if (isCarrier && (isUnsorted(one) || isUnreadHere)) causes.push(one)
+    // Réglage allumé : ce que la personne écrit dans une tâche à deux, à son tour, rouvre aussi l'agent. Plusieurs non
+    // lus : l'un d'eux peut être d'elle.
+    const isHerWord = lastAuthor(one) === PERSON || (unreadBy(one, wanted) > 1 && one.readers.some(reader => reader.actor === PERSON))
+    const isAtHerTurn = isTurnOnly && one.status === 'ouverte' && one.assignee === PERSON && !!one.partner && same(one.partner, wanted) && isUnread && isHerWord
+    if (isAtHerTurn || (isCarrier && (isUnsorted(one) || isUnreadHere))) causes.push(one)
     else if (same(one.author, wanted) && !isCarrier && isUnread) {
       // Plusieurs messages non lus : l'en-tête ne dit pas si l'un d'eux est de la personne, alors il réveille.
       const isQuiet = isTurnOnly && awaitsTurn(one, wanted) && (unreadBy(one, wanted) === 1 || !one.readers.some(reader => reader.actor === PERSON))
