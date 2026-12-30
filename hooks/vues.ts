@@ -2,10 +2,10 @@ import { atom, read, update } from 'claude-code'
 import { forPerson, noteAnnounced, newsLine } from './fils'
 import { S, T } from './state'
 import type { Task, TaskStatus } from './state'
-import { bandPlace, isToRead, viewsOf } from './threads'
+import { bandPlace, isGivenBack, isToRead, viewsOf } from './threads'
 import type { BandPlace, Header, Message, Thread } from './threads'
 import { NAME_MAX, SUBJECT_MAX, WAITING_MAX, clip, oneLine } from './util'
-import { PERSON, ThreadRefused, alert, boitePage, closeThread, isUnanswered, reflect, unreflect, logOnce, mailPause, threadHeaders, writeThread, yahThreadRead, yahThreads } from './yah'
+import { PERSON, ThreadRefused, alert, boitePage, closeThread, handOverThread, isUnanswered, reflect, unreflect, logOnce, mailPause, threadHeaders, writeThread, yahThreadRead, yahThreads } from './yah'
 
 // ---------- Les fils à l'écran ----------
 // L'affichage du mod (bandeau, vue d'ensemble, panneau des tâches) lit des tâches (state.ts, Task).
@@ -98,6 +98,8 @@ export async function screenOf($: any): Promise<{ mine: Task[]; news: Task[]; la
         ...(one.options ? { options: optionsOf(one) } : {}),
         ...(contexts[String(one.id)] ? { context: contexts[String(one.id)] } : {}),
         ...(held ? { held } : {}),
+        // Un agent la lui confiait : elle peut la lui rendre.
+        ...(one.kind === 'demande' && (one.partner || (one.author && one.author !== PERSON && one.author !== 'yah')) ? { isHandable: true } : {}),
       }
     }))
   // Les contextes des questions qui ne sont plus au bandeau sont oubliés.
@@ -106,7 +108,7 @@ export async function screenOf($: any): Promise<{ mine: Task[]; news: Task[]; la
     await update($, askedContexts, (known: Record<string, string>) => Object.fromEntries(Object.entries(known).filter(([id]) => live.has(id))))
   }
   return {
-    mine: views.now.filter(one => one.channel !== 'invite' || !!one.steps?.length || !!one.partner).map(one => asTask(one, 'pending')),
+    mine: views.now.filter(one => one.channel !== 'invite' || !!one.steps?.length || !!one.partner || (!!S.role && isGivenBack(one, S.role))).map(one => asTask(one, 'pending')),
     news: views.news.map(one => ({ ...asTask(one, 'pending'), ...(one.kind === 'info' ? { isInfo: true } : {}) })),
     later: views.later.map(one => asTask(one, 'pending')),
     awaited: views.waiting.map(one => ({ ...asTask(one, 'pending'), ...(one.assignee ? { carrier: one.assignee } : {}) })),
@@ -137,7 +139,7 @@ export const NO_ANSWER = 'pas de réponse : la personne a écarté la question. 
 // yah/file dit sa perte si la session se ferme avant.
 type BandGesture = {
   id: number; key: string; at: number; subject: string; said: string; upTo: number
-  gesture: 'read' | 'choice' | 'close'; choice?: number; status?: 'faite' | 'abandonnee'; result?: string; version?: number; isFinal?: boolean
+  gesture: 'read' | 'choice' | 'close' | 'hand'; choice?: number; status?: 'faite' | 'abandonnee'; result?: string; version?: number; isFinal?: boolean
 }
 const pendingBand = atom({ plugin: 'yah', key: 'pendingBand' } as const, [] as BandGesture[], { shape: 'pending-band-1' })
 // Au-delà, yah peut avoir oublié sa clé (7 jours) : le geste est abandonné, et dit.
@@ -149,6 +151,7 @@ const replay = { at: 0, isRunning: false }
 function sendGesture($: any, one: BandGesture): Promise<Header | void> {
   const options = { channel: 'bandeau' as const, idempotencyKey: one.key }
   if (one.gesture === 'read') return yahThreadRead($, one.id, one.upTo, 'bandeau')
+  if (one.gesture === 'hand') return handOverThread($, one.id, one.upTo, options)
   if (one.gesture === 'choice') return writeThread($, one.id, { choice: one.choice, upTo: one.upTo }, options)
   if (one.version === undefined) throw new Error(`n° ${one.id} : clôture gardée sans sa version.`)
   return closeThread($, one.id, one.status!, one.result!, { ...options, version: one.version, upTo: one.upTo, isFinal: one.isFinal })
@@ -171,21 +174,34 @@ async function afterGesture($: any, one: BandGesture, after: Header | void) {
   if (one.gesture === 'read') return
   const upTo = after?.last?.id ?? one.id
   await noteAnnounced($, { [String(one.id)]: upTo })
-  await yahThreadRead($, one.id, upTo).catch((err: any) => logOnce($, `yah : ${err?.message ?? err}`))
-  $.clock.after(100, () => void submitWithNews($, `La personne a répondu depuis le bandeau :\n- n° ${one.id} « ${one.subject} » : ${one.said}${after?.status === 'ouverte' ? '\nLa demande est de nouveau à toi : reprends-la.' : ''}`)
+  // Rendue : ce que yah écrit à l'agent reste à lire.
+  const isHanded = one.gesture === 'hand'
+  if (isHanded) $.ui.toast(`Rendue à « ${S.role} », qui la fait seul.`)
+  else await yahThreadRead($, one.id, upTo).catch((err: any) => logOnce($, `yah : ${err?.message ?? err}`))
+  const then = isHanded ? `\nTu la portes seul désormais : fais-la, puis clos-la. La consigne de yah : outil send, action read, id ${one.id}.`
+    : after?.status === 'ouverte' ? '\nLa demande est de nouveau à toi : reprends-la.' : ''
+  $.clock.after(100, () => void submitWithNews($, `La personne a répondu depuis le bandeau :\n- n° ${one.id} « ${one.subject} » : ${one.said}${then}`)
     .catch((err: any) => $.ui.toast(`Réponse non transmise à la session (elle est dans yah) : ${err?.message ?? err}`)))
 }
 
-// Envoie un geste du bandeau : true s'il est parti, false s'il est gardé (yah sans réponse). Un refus de
+// Ce qu'il advient d'un geste : parti, gardé faute de réponse, ou gardé parce que ce yah ne connaît pas encore
+// la route (« rendre », un serveur plus ancien).
+type Sent = 'sent' | 'unanswered' | 'unknown'
+
+// Envoie un geste du bandeau. Un refus de
 // yah lève une erreur qui le dit ; thread_moved : rien ne part, le bandeau remontre la demande à jour.
-async function trySend($: any, one: BandGesture): Promise<boolean> {
+async function trySend($: any, one: BandGesture): Promise<Sent> {
   let after: Header | void
   try {
     after = await sendGesture($, one)
   } catch (err: any) {
     if (isUnanswered(err)) {
       await keepGesture($, one)
-      return false
+      return 'unanswered'
+    }
+    if (one.gesture === 'hand' && err instanceof ThreadRefused && err.status === 404 && err.message.endsWith('Not Found')) {
+      await keepGesture($, one)
+      return 'unknown'
     }
     await dropGesture($, one)
     if (err instanceof ThreadRefused && err.code === 'thread_moved') {
@@ -197,12 +213,13 @@ async function trySend($: any, one: BandGesture): Promise<boolean> {
   }
   await dropGesture($, one)
   await afterGesture($, one, after)
-  return true
+  return 'sent'
 }
 
 // Ce que la personne dit d'une tâche confiée qu'elle clôt, et ce que yah en garde, comme sur le site. À deux, sans
 // isFinal, sa réponse rendrait le tour à la session.
 export const DONE = "C'est fait"
+export const HAND = 'Non, fais-le toi'
 const DONE_RESULT = 'Fait.'
 
 // Une demande à la personne est une tâche à faire, si elle est à deux ou sans réponses proposées ; sinon, une question à décider.
@@ -212,7 +229,7 @@ export function isConfided(one: { isShared?: boolean; partner?: unknown; options
 
 // Lu (une info), répondu (un choix ou un texte libre), écarté (NO_ANSWER) ou fait (isDone, une tâche) : le
 // geste part à yah, canal bandeau, puis la réponse à la session, comme un tour.
-export async function bandAct($: any, id: number, answer: string | undefined, isDone = false) {
+export async function bandAct($: any, id: number, answer: string | undefined, isDone = false, isHanded = false) {
   const header = (await forPerson($)).find(one => one.id === id)
   if (!header) throw new Error(`${shortNumber(id)} n'est plus au bandeau.`)
   // Le texte montré, et le dernier message qu'il couvre : la réponse ne couvre que lui.
@@ -226,7 +243,9 @@ export async function bandAct($: any, id: number, answer: string | undefined, is
   const base = { id, key: crypto.randomUUID(), at: await $.clock.now(), subject: oneLine(header.subject, SUBJECT_MAX), upTo: body.last }
   // Le bouton choisi, par sa place parmi ceux que le bandeau montre.
   const choice = answer === undefined ? -1 : optionsOf(header).indexOf(answer)
-  const one: BandGesture = header.kind === 'info'
+  const one: BandGesture = isHanded
+    ? { ...base, gesture: 'hand', said: HAND }
+    : header.kind === 'info'
     ? { ...base, gesture: 'read', said: 'Lu' }
     : isDone
       ? { ...base, gesture: 'close', said: DONE, status: 'faite', result: DONE_RESULT, version: header.version, ...(header.partner ? { isFinal: true } : {}) }
@@ -235,7 +254,10 @@ export async function bandAct($: any, id: number, answer: string | undefined, is
         : choice >= 0
           ? { ...base, gesture: 'choice', said: answer, choice }
           : { ...base, gesture: 'close', said: answer, status: 'faite', result: answer, version: header.version }
-  if (!(await trySend($, one))) $.ui.toast(`yah ne répond pas : ta réponse au ${shortNumber(id)} est gardée ici et repart seule ; le bandeau la montre en attente.`)
+  const sent = await trySend($, one)
+  if (sent === 'sent') return
+  const why = sent === 'unknown' ? 'Ce serveur yah ne sait pas encore rendre une tâche' : 'yah ne répond pas'
+  $.ui.toast(`${why} : ta réponse au ${shortNumber(id)} est gardée ici et repart seule ; le bandeau la montre en attente.`)
 }
 
 // Au battement : les gestes gardés repartent, du plus ancien au plus récent, sous leur clé ; yah encore
@@ -252,7 +274,7 @@ export function replayBand($: any, now: number) {
         continue
       }
       try {
-        if (!(await trySend($, one))) return
+        if ((await trySend($, one)) === 'unanswered') return
       } catch (err: any) {
         $.ui.toast(`Ta réponse au ${shortNumber(one.id)} : ${err?.message ?? err}`)
       }

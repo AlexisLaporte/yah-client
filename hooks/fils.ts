@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import { S } from './state'
 import { closedText, isClosedStep, isStepsNote } from './steps'
-import { isHandedBack, isNudge, isOnlyNudged, isRecall, lastAuthor, newsOf, pressOf, readerOf, wakeCause } from './threads'
+import { isGivenBack, isHandedBack, isNudge, isOnlyNudged, isRecall, lastAuthor, newsOf, pressOf, readerOf, wakeCause } from './threads'
 import { shortDay } from './urgency'
 import type { Header, Press } from './threads'
 import { PERSON, infoWakes, threadHeaders, yahThreads } from './yah'
@@ -149,6 +149,7 @@ export function lineOf(one: Header, role: string, arranged?: string) {
   }
   // À deux : l'humain a répondu, l'agent reprend.
   if (isHandedBack(one)) return `n° ${one.id}, ${by(last.author)} te rend la main sur « ${subject} »`
+  if (isGivenBack(one, role)) return `n° ${one.id}, la personne te rend « ${subject} » : à toi seul désormais`
   if (last.kind === 'passee') return `n° ${one.id}, ${kind} passée à toi par ${by(last.author)} : « ${subject} »`
   if (last.kind === 'rouverte') return `n° ${one.id}, ${kind} rouverte par ${by(last.author)} : « ${subject} »`
   if (last.kind === 'rangee') return `n° ${one.id}, ${kind} « ${subject} », changée par ${by(last.author)}${arranged ? ` : ${arranged}` : ''}`
@@ -171,7 +172,7 @@ export async function newsLine($: any, how: 'opening' | 'joined' = 'opening', op
   await update($, announced, onlyLive)
   await update($, toldUnread, onlyLive)
   const known = await read($, announced), told = await read($, toldUnread)
-  const news = newsOf(role, headers).filter(one => one.channel !== 'invite' || isStepsNote(one) || isHandedBack(one))
+  const news = newsOf(role, headers).filter(one => one.channel !== 'invite' || isStepsNote(one) || isHandedBack(one) || isGivenBack(one, role))
   const isMoved = (one: Header) => (known[String(one.id)] ?? -1) < lastId(one)
   // Le rôle vient d'y écrire : rien à lui annoncer, sauf le message d'un autre, arrivé avant le sien, qu'aucune
   // ligne ne lui a dit.

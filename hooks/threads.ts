@@ -248,3 +248,11 @@ export function bandPlace(thread: Thread): BandPlace {
 export function isHandedBack(one: Header): boolean {
   return !!one.partner && one.last?.kind === 'passee' && same(one.last.author, key(one.partner))
 }
+
+// La personne a rendu à cet agent ce qu'il lui confiait (« Non, fais-le toi ») : il le porte seul. Une demande
+// qu'elle avait tapée à l'invite est à elle : passée par elle sans partner, elle lui revient de même.
+export function isGivenBack(one: Header, actor: string): boolean {
+  const wanted = key(actor)
+  return !one.partner && one.last?.kind === 'passee' && one.last.author === PERSON && same(one.assignee, wanted)
+    && (same(one.author, wanted) || one.channel === 'invite')
+}

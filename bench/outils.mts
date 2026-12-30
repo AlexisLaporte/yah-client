@@ -556,6 +556,38 @@ try {
       await vues.bandAct($, alone, 'Oui')
       await sleep(300)
     }
+    // « Non, fais-le toi » : la tâche revient à la session, qui la porte seule et la clôt.
+    if (taskDef.inputSchema.properties.options) for (const who of ['de la session', 'tapée']) {
+      const id = num(await outils.taskTool($, { action: 'create', subject: `Trier les graines (${who})` }))
+      await outils.taskTool($, { action: 'update', id, turn: 'personne', result: 'Trie-les.' })
+      const shown = await inBand(id)
+      check(`rendre, ${who} : la tâche peut l'être`, !!shown?.isHandable, shown ?? T.band.map((x: any) => x.id))
+      submitted.length = 0
+      const refused = await refusal(() => vues.bandAct($, id, undefined, false, true))
+      await sleep(300)
+      await pull()
+      let seen = await thread(id)
+      if (refused?.includes('Not Found')) throw new Error('ce serveur ne sait pas rendre')
+      check(`rendre, ${who} : la session la porte seule, ouverte`, !refused && seen.status === 'ouverte' && low(seen.assignee) === ROLE && !seen.partner, { refused, seen })
+      check(`rendre, ${who} : la session l'apprend par un tour, une fois`, submitted.filter(x => x.includes(`n° ${id}`) && x.includes('Non, fais-le toi') && x.includes('action read')).length === 1, submitted)
+      check(`rendre, ${who} : ni bandeau, ni annonce de plus`, !(await inBand(id)) && !(await lineAbout(id)), T.band)
+      check(`rendre, ${who} : dans les tâches de la session`, T.mine.some((x: any) => x.id === id), T.mine.map((x: any) => x.id))
+      const read = await outils.sendTool($, { action: 'read', id })
+      check(`rendre, ${who} : la consigne de yah se lit`, String(read).includes('Tu portes cette tâche seul'), read)
+      // Rendue d'ailleurs : la ligne le dit, et rouvrirait la session fermée.
+      await give(id, 'Encore toi ?')
+      seen = await thread(id)
+      const back = await as(ROLE, 'POST', `/threads/${id}/hand-over`, { upTo: seen.last.id }, { channel: 'bandeau' })
+      check(`rendre, ${who}, d'ailleurs : accepté`, back.status === 200, back)
+      await pull()
+      const said = await lineAbout(id)
+      check(`rendre, ${who}, d'ailleurs : la personne te rend la tâche`, !!said && said.includes('la personne te rend'), said)
+      check(`rendre, ${who}, d'ailleurs : rouvrirait la session fermée`, (await yah.threadHeaders($)).some((x: any) => x.id === id && threadsMod.wakeCause(ROLE, [x])))
+      await outils.sendTool($, { action: 'read', id })
+      await outils.taskTool($, { action: 'update', id, status: 'completed', result: 'trié' })
+      await pull()
+      check(`rendre, ${who} : la session la clôt elle-même`, (await thread(id)).status === 'faite', await thread(id))
+    }
     // Une tâche confiée à la personne seule : sans réponses proposées.
     // L'outil ask impose ses réponses : celle-ci naît par l'API, depuis cette session.
     const errand = Number(((await yah.openThread($, { kind: 'demande', to: { actor: PERSON }, subject: 'Signer le devis', text: 'Il est dans ta boîte.' } as any)) as any).id)
@@ -567,6 +599,24 @@ try {
     const undone = await refusal(() => vues.bandAct($, errand, undefined, true))
     await sleep(300)
     const signed = await thread(errand)
+    // Un serveur plus ancien n'a pas la route : le geste est gardé, et le bandeau le dit.
+    const kept = num(await outils.taskTool($, { action: 'create', subject: 'Ranger la serre' }))
+    await outils.taskTool($, { action: 'update', id: kept, turn: 'personne', result: 'À toi.' })
+    await inBand(kept)
+    const usual = $.http.fetch
+    $.http.fetch = async (url: string, o: any) => url.endsWith('/hand-over') ? { status: 404, text: '{"detail":"Not Found"}' } : usual.call($.http, url, o)
+    const older = await refusal(() => vues.bandAct($, kept, undefined, false, true))
+    await inBand(kept)
+    check('un yah sans la route : geste gardé, montré en attente, rien de refusé', !older && !!T.band.find((x: any) => x.id === kept)?.held, { older, band: T.band.find((x: any) => x.id === kept) })
+    $.http.fetch = usual
+    // La route revenue : le geste gardé part seul, sous sa clé.
+    vues.replayBand($, Date.now() - 600_000)
+    await sleep(800)
+    await pull()
+    const later = await thread(kept)
+    check('la route revenue : le geste gardé part seul', low(later.assignee) === ROLE && !later.partner, later)
+    await outils.sendTool($, { action: 'read', id: kept })
+    await outils.taskTool($, { action: 'update', id: kept, status: 'completed', result: 'rangée' })
     check('une tâche pour toi, « C\'est fait » : close, avec « Fait. », et la session l\'apprend', !undone && signed.status === 'faite' && JSON.stringify(signed.messages.at(-1)).includes('Fait.') && submitted.some(x => x.includes(`n° ${errand}`) && x.includes("C'est fait")), { undone, signed, submitted })
     await vues.bandAct($, asked, 'A')
     await sleep(300)
@@ -667,7 +717,7 @@ try {
   await sleep(300)
   const choices5 = async () => ((await thread(q5))?.messages ?? []).filter((m: any) => m.choice !== undefined && m.choice !== null).length
   check('bandeau coupé après écriture : gardée, la session n\'a rien reçu, un choix chez yah', toasts.some(t => /gardée ici/.test(t)) && submitted.length === 0 && (await choices5()) === 1, { toasts, submitted, choices: await choices5() })
-  vues.replayBand($, Date.now() + 60_000)
+  vues.replayBand($, Date.now() - 120_000)
   await sleep(1500)
   t = await thread(q5)
   check('bandeau coupé après écriture : rejouée, toujours un seul choix, puis le tour de la session', (await choices5()) === 1 && t?.status === 'faite' && submitted.some(x => x.includes(`n° ${q5}`) && x.includes(': Non')), { choices: await choices5(), status: t?.status, submitted })
