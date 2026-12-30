@@ -2,7 +2,8 @@
 
 Deux réglages dans ~/.config/yah/local.json, `screenCopy` pour l'écran, `talkCopy` pour la conversation : chacun une liste
 de groupes, ou true pour toutes les sessions ; l'un n'ouvre jamais l'autre. Le groupe est celui où yah range le rôle,
-d'après la relève de la machine, jamais celui que la session déclare. Tout ce qui ne se lit pas, ou d'une autre forme, ne
+d'après la relève de la machine, jamais celui que la session déclare. Le programme ne parle qu'à la première connexion de
+la machine (client.json) : une session d'une autre organisation ne se montre jamais, quel que soit le réglage. Tout ce qui ne se lit pas, ou d'une autre forme, ne
 permet rien.
 """
 import json
@@ -52,6 +53,7 @@ class Heard:
 class Permit:
     def __init__(self, home: Path):
         self.local = home / ".config/yah/local.json"
+        self.second = home / ".config/yah/client-2.json"
         self.base = home / ".local/state/claude-pool"
         self._releve: tuple[int, dict[str, dict], dict[str, str]] = (0, {}, {})
 
@@ -96,8 +98,26 @@ class Permit:
         _, items, renamed = self._releve
         return items.get(renamed.get(key(role), key(role)))
 
+    def _organisation(self) -> str | None:
+        """L'organisation de la relève : celle que yah a dite (GET /preferences), si les deux viennent du même yah."""
+        said, releve = read_json(self.base / "yah/reglages.json"), read_json(self.base / "yah/releve.json")
+        if not isinstance(said, dict) or not isinstance(releve, dict) or not said.get("source") or said["source"] != releve.get("source"):
+            return None
+        return said.get("organisationId") or None
+
+    def _is_ours(self, entry: dict) -> bool:
+        """La session est de l'organisation de la relève. Une machine à deux connexions, ou qui les a eues, le prouve : une
+        organisation qui manque, d'un côté ou de l'autre, refuse. Avec une seule, elle manque chez un yah plus ancien."""
+        ours, its = self._organisation(), entry.get("orgId")
+        is_shared = os.path.lexists(self.second) or os.path.lexists(self.base / "yah/organisations")
+        if is_shared or (ours and its is not None):
+            return bool(ours) and ours == its
+        return its != ""
+
     def _since(self, entry: dict, setting: str) -> int | None | str:
         """Depuis quand ce réglage permet de montrer cette session (Heard.since), ou « setting » s'il ne le permet pas."""
+        if not self._is_ours(entry):
+            return "setting"
         allowed = self.allowed(setting)
         if allowed is True:
             return 0

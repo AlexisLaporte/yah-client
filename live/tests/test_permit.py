@@ -74,3 +74,43 @@ def test_not_tmux(desk, term):
     sid = desk.open()
     desk.entry(sid, term=term)
     assert look(desk, sid) == "terminal"
+
+
+ONE, TWO = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+
+
+@pytest.mark.parametrize("setting", [G, True], ids=["groupes", "true"])
+@pytest.mark.parametrize("shared", ["", "fichier", "dossier"])
+@pytest.mark.parametrize("ours,its,alone,both", [
+    (ONE, {"orgId": ONE}, "permise", "permise"),
+    (ONE, {"orgId": TWO}, "setting", "setting"),
+    # Pas encore choisie.
+    (ONE, {"orgId": ""}, "setting", "setting"),
+    (None, {"orgId": ""}, "setting", "setting"),
+    # Une seule connexion, et un yah ou un mod plus ancien : comme avant.
+    (ONE, {}, "permise", "setting"),
+    (None, {"orgId": ONE}, "permise", "setting"),
+    (None, {}, "permise", "setting"),
+])
+def test_organisation(desk, setting, shared, ours, its, alone, both):
+    desk.allow({"screenCopy": setting, "talkCopy": setting})
+    desk.organisation(ours)
+    if shared == "fichier":
+        (desk.home / ".config/yah/client-2.json").write_text("{}")
+    elif shared == "dossier":
+        (desk.base / f"yah/organisations/{TWO}").mkdir(parents=True)
+    sid = desk.open()
+    desk.entry(sid, **its)
+    expected = both if shared else alone
+    assert look(desk, sid) == expected
+    assert (Permit(desk.home).hear(sid) == "setting") == (expected == "setting")
+
+
+def test_organisation_of_another_source(desk):
+    """Des réglages gardés d'un autre yah ne disent pas l'organisation de la relève."""
+    desk.allow({"screenCopy": True})
+    desk.organisation(ONE, source="deux")
+    (desk.home / ".config/yah/client-2.json").write_text("{}")
+    sid = desk.open()
+    desk.entry(sid, orgId=ONE)
+    assert look(desk, sid) == "setting"

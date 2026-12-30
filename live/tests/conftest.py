@@ -43,6 +43,12 @@ class Desk:
         items = {name: {"name": name, "group": group, "status": "active", **more} for name, group in groups.items()}
         (self.base / "yah/releve.json").write_text(json.dumps({"texts": {"items": {}}, "actors": {"items": items}, "projects": {"items": {}}}))
 
+    def organisation(self, ident: str | None, source: str = "un") -> None:
+        """L'organisation que yah dit être, et d'où vient la relève."""
+        (self.base / "yah/reglages.json").write_text(json.dumps({"source": source, "organisationId": ident}))
+        path = self.base / "yah/releve.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), "source": "un"}))
+
     def open(self, command: str = "cat", role: str | None = "essai dev", cols: int = COLS, rows: int = ROWS) -> str:
         """Une session dans son volet, inscrite au registre comme le mod l'écrit."""
         sid = str(uuid.uuid4())
