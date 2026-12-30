@@ -23,7 +23,7 @@ export type To = { actor: string } | { group: string } | { all: true }
 // plus ancien.
 export type StepsWhy = 'awaited' | 'late' | 'blocked'
 export type Last = { id: number; kind: MessageKind; author: string | null; channel: Channel; at: number; isNudge?: boolean; why?: StepsWhy }
-export type Reader = { actor: string; upTo: number; unread: number }
+export type Reader = { actor: string; upTo: number; unread: number; addressed?: boolean }
 
 // Une étape d'une demande découpée, telle que l'en-tête de son ensemble la donne ; startsAfter : l'étape qu'elle attend.
 export type Step = {
@@ -194,6 +194,7 @@ export function wakeOrder(a: Header, b: Header): number {
 export type Press = 'now' | 'soon' | 'later' | 'never'
 export function pressOf(one: Header, actor: string, isHers?: boolean, isTurnOnly = false): Press | undefined {
   const wanted = key(actor)
+  if (isTurnOnly && isAddressed(one, wanted)) return 'now'
   const { upTo = 0, unread = 0 } = readerOf(one, wanted) ?? {}
   const isOwnLast = same(lastAuthor(one), wanted)
   const isOpeningNew = one.id > upTo && !same(one.author, wanted)
@@ -211,6 +212,11 @@ export function awaitsTurn(one: Header, actor: string): boolean {
   const wanted = key(actor)
   return one.kind === 'demande' && one.status === 'ouverte' && same(one.author, wanted) && !same(one.assignee, wanted)
     && one.last?.kind === 'message' && lastAuthor(one) !== PERSON && !isRecall(one) && !isStepsNote(one)
+}
+
+// La personne a adressé à cet acteur un message qu'il n'a pas lu (`to`). yah le dit sur son accusé ; absent, non.
+export function isAddressed(one: Header, actor: string): boolean {
+  return readerOf(one, key(actor))?.addressed === true
 }
 
 function pressOfKind(one: Header, wanted: string, isOwnLast: boolean): Press {
@@ -231,6 +237,8 @@ export function wakeCause(actor: string, headers: Iterable<Header>, isTurnOnly =
   const wanted = key(actor)
   const causes: Header[] = []
   for (const one of headers) {
+    // Réglage allumé : ce que la personne lui adresse le rouvre, même s'il ne porte pas le fil et ne l'a pas écrit.
+    if (isTurnOnly && isAddressed(one, wanted)) { causes.push(one); continue }
     if (one.kind !== 'demande') continue
     const isCarrier = same(one.assignee, wanted)
     const isUnread = unreadBy(one, wanted) > 0

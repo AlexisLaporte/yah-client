@@ -257,6 +257,11 @@ check('annonce : aussi pour une demande tapée, sans appel à yah', (await fils.
   const hers = { ...asked, last: { id: 5, kind: 'message', author: 'personne' } }
   check('réveil, réglage allumé : la personne qui écrit réveille toujours', press(hers, true) === 'now' && woken(hers, true))
   check('réveil, réglage allumé : le porteur est réveillé comme avant', threadsMod.pressOf({ ...asked, author: 'autre', assignee: 'moi' }, 'moi', undefined, true) === 'now')
+  const third = { ...asked, author: 'autre', assignee: 'porteur', last: { id: 5, kind: 'message', author: 'autre' },
+    readers: [{ actor: 'moi', upTo: 4, unread: 1, addressed: true }] }
+  check('réveil, réglage allumé : ce que la personne adresse à un tiers le rouvre', press(third, true) === 'now' && woken(third, true))
+  check('réveil, réglage éteint : un tiers n\'est pas rouvert', !woken(third, false) && press(third, false) !== 'now')
+  check('réveil, réglage allumé : un message sans destinataire ne rouvre pas un tiers', !woken({ ...third, readers: [{ actor: 'moi', upTo: 4, unread: 1 }] }, true))
   check('bandeau : sans passage, la machine qui a ouvert le fil', placeOf([]).machine === 'ici' && !placeOf([]).isPassed)
   check('bandeau : passée à la personne d\'une autre machine, il vaut là-bas', placeOf([by({})]).machine === 'ailleurs' && placeOf([by({})]).isPassed)
   check('bandeau : le dernier passage l\'emporte', placeOf([by({}), by({ id: 3, machine: 'ici' })]).machine === 'ici')
