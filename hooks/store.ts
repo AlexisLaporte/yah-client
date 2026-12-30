@@ -1,3 +1,5 @@
+import { sessionConnection, sourceOf, stateDir } from './connexions'
+import type { Link } from './connexions'
 import { MACHINE, SHORT } from './registry'
 import { S } from './state'
 import { key, kindOf, readJson, writeAtomic } from './util'
@@ -34,16 +36,12 @@ export type Releve = { source: string; texts: Feed<Text>; actors: Feed<ActorRow>
 export const TRANSVERSE = '_'
 export const GROUP = /^[a-z0-9][a-z0-9_-]{0,62}$/
 
-export function yahDir() {
-  return `${S.base}/yah`
+export function relevePath(via: Link) {
+  return `${stateDir(via)}/releve.json`
 }
 
-export function relevePath() {
-  return `${yahDir()}/releve.json`
-}
-
-function adoptedPath() {
-  return `${yahDir()}/adopted.json`
+function adoptedPath(via: Link = sessionConnection()) {
+  return `${stateDir(via)}/adopted.json`
 }
 
 export function textId(kind: TextKind, owner: string) {
@@ -62,27 +60,32 @@ export function originOf(text: Text) {
   return `version ${text.version} de yah${where ? `, écrite sur ${where}${who ? ` par « ${who} »` : ''}` : ''}`
 }
 
-let cache = { mtimeMs: -1, releve: null as Releve | null, renamed: new Map<string, string>() }
+// Chaque relève lue, par son chemin : une par organisation.
+type Read = { mtimeMs: number; releve: Releve | null; renamed: Map<string, string> }
+const caches = new Map<string, Read>()
 
-// Le serveur et la machine de la session (yah.ts, useConfig) : un cache relevé auprès d'un autre ne sert pas.
-let source: string | undefined
-export function sourceOfReleve(now: string | undefined) {
-  source = now
-}
-
-// Le cache tel que la session du bail l'a écrit en dernier ; null avant la première relève complète
-// (ou sans client), ou s'il vient d'une autre source que la sienne.
-export async function readReleve($: any): Promise<Releve | null> {
-  if (!S.base) return null
-  const stat = await $.fs.stat(relevePath()).catch(() => undefined)
-  if (stat?.kind !== 'file') return null
-  if (stat.mtimeMs !== cache.mtimeMs) {
-    const raw = await readJson($, relevePath())
+// Le cache tel que la session du bail l'a écrit en dernier ; undefined avant la première relève complète
+// (ou sans client), si la conversation n'a pas d'organisation, ou s'il vient d'une autre source que la sienne.
+async function cacheOf($: any, via: Link): Promise<(Read & { releve: Releve }) | undefined> {
+  if (!S.base || !via) return undefined
+  const path = relevePath(via)
+  const stat = await $.fs.stat(path).catch(() => undefined)
+  if (stat?.kind !== 'file') return undefined
+  let cache = caches.get(path)
+  if (!cache || stat.mtimeMs !== cache.mtimeMs) {
+    const raw = await readJson($, path)
     const isReady = (feed: any) => feed && typeof feed.items === 'object' && feed.items
     const releve: Releve | null = raw && isReady(raw.texts) && isReady(raw.actors) && isReady(raw.projects) ? raw : null
     cache = { mtimeMs: stat.mtimeMs, releve, renamed: releve ? renamedOf(releve.actors.items) : new Map() }
+    caches.set(path, cache)
   }
-  return source && cache.releve && cache.releve.source !== source ? null : cache.releve
+  // Relevé auprès d'un autre serveur, ou sous un autre nom de machine : il ne sert pas.
+  const source = sourceOf(via)
+  return cache.releve && (!source || cache.releve.source === source) ? { ...cache, releve: cache.releve } : undefined
+}
+
+export async function readReleve($: any, via: Link = sessionConnection()): Promise<Releve | null> {
+  return (await cacheOf($, via))?.releve ?? null
 }
 
 // ---------- Un rôle renommé ----------
@@ -99,9 +102,9 @@ function renamedOf(actors: Record<string, ActorRow>): Map<string, string> {
 }
 
 // Le nom actuel d'un rôle, d'après la relève ; tel quel s'il n'a pas changé.
-export async function renamer($: any): Promise<<T extends string | null | undefined>(name: T) => T> {
-  const { renamed } = (await readReleve($)) ? cache : { renamed: new Map<string, string>() }
-  return <T extends string | null | undefined>(name: T) => ((name && renamed.get(key(name))) ?? name) as T
+export async function renamer($: any, via: Link = sessionConnection()): Promise<<T extends string | null | undefined>(name: T) => T> {
+  const renamed = (await cacheOf($, via))?.renamed
+  return <T extends string | null | undefined>(name: T) => ((name && renamed?.get(key(name))) ?? name) as T
 }
 
 // Une relève reçue par morceaux, remise d'accord avec elle-même : la fiche d'un rôle renommé passe sous son nom
@@ -135,19 +138,19 @@ export function noteGroups(before: Record<string, ActorRow>, releve: Releve, now
 }
 
 // Change quand le cache ou la liste des groupes adoptés change : pour qui garde ce qu'il en a tiré.
-export async function textsStamp($: any): Promise<string> {
-  if (!S.base) return ''
+export async function textsStamp($: any, via: Link): Promise<string> {
+  if (!S.base || !via) return ''
   const one = async (path: string) => (await $.fs.stat(path).catch(() => undefined))?.mtimeMs ?? 0
-  return `${await one(relevePath())}|${await one(adoptedPath())}`
+  return `${relevePath(via)}|${await one(relevePath(via))}|${await one(adoptedPath(via))}`
 }
 
 // Les groupes adoptés par cette machine.
-export async function adoptedGroups($: any): Promise<string[]> {
-  if (!S.base) return []
-  const raw = await readJson($, adoptedPath())
+export async function adoptedGroups($: any, via: Link = sessionConnection()): Promise<string[]> {
+  if (!S.base || !via) return []
+  const raw = await readJson($, adoptedPath(via))
   if (Array.isArray(raw?.groups)) return raw.groups.filter((one: unknown) => typeof one === 'string' && GROUP.test(one))
-  const seeded = await formerGroups($)
-  await writeAtomic($, adoptedPath(), JSON.stringify({ groups: seeded }))
+  const seeded = via!.isFirst ? await formerGroups($) : []
+  await writeAtomic($, adoptedPath(via), JSON.stringify({ groups: seeded }))
   return seeded
 }
 
@@ -172,24 +175,24 @@ async function formerGroups($: any): Promise<string[]> {
 }
 
 // Un texte du cache : la fiche d'un rôle, le brief ou l'en cours d'un groupe ; undefined s'il n'y est pas.
-export async function textOf($: any, kind: TextKind, owner: string): Promise<Text | undefined> {
-  const wanted = kind === 'card' ? (await renamer($))(owner) : owner
-  return (await readReleve($))?.texts.items[textId(kind, wanted)]
+export async function textOf($: any, kind: TextKind, owner: string, via: Link = sessionConnection()): Promise<Text | undefined> {
+  const wanted = kind === 'card' ? (await renamer($, via))(owner) : owner
+  return (await readReleve($, via))?.texts.items[textId(kind, wanted)]
 }
 
 // Les rôles du cache, actifs et archivés, de tous les groupes.
-export async function actorRows($: any): Promise<ActorRow[]> {
-  return Object.values((await readReleve($))?.actors.items ?? {})
+export async function actorRows($: any, via: Link = sessionConnection()): Promise<ActorRow[]> {
+  return Object.values((await readReleve($, via))?.actors.items ?? {})
 }
 
 // Un groupe du cache, actif ou archivé ; undefined s'il n'y est pas.
-export async function projectRow($: any, group: string): Promise<ProjectRow | undefined> {
-  return (await readReleve($))?.projects.items[group]
+export async function projectRow($: any, group: string, via: Link = sessionConnection()): Promise<ProjectRow | undefined> {
+  return (await readReleve($, via))?.projects.items[group]
 }
 
 // Les groupes que cette machine lit : adoptés, et actifs dans yah.
-export async function shownGroups($: any): Promise<string[]> {
-  const releve = await readReleve($)
+export async function shownGroups($: any, via: Link = sessionConnection()): Promise<string[]> {
+  const releve = await readReleve($, via)
   if (!releve) return []
-  return (await adoptedGroups($)).filter(group => releve.projects.items[group]?.status === 'active')
+  return (await adoptedGroups($, via)).filter(group => releve.projects.items[group]?.status === 'active')
 }

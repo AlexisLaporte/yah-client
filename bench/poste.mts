@@ -4,6 +4,8 @@ import fs from 'node:fs'
 import { spawnSync } from 'node:child_process'
 
 const URL_HERE = 'http://127.0.0.1:9'
+// L'adresse de la seconde connexion d'un poste (connexions.mts).
+export const URL_SECOND = 'http://127.0.0.1:19'
 // L'heure du poste avance d'elle-même entre deux relèves et deux réveils. Un vrai yah refuse une heure de plus de
 // cinq minutes dans le futur : isReal la fait à peine avancer, et rend chaque passage dû autrement.
 export const clock = { late: 0, isReal: false }
@@ -25,7 +27,7 @@ export async function run(work: () => Promise<void>) {
 ;(globalThis as any).h = (type: any, props: any, ...children: any[]) => ({ type, props: props ?? {}, children: children.flat(Infinity) })
 ;(globalThis as any).React = { createElement: (globalThis as any).h, Fragment: 'Fragment' }
 
-export function poste(B: string, MACHINE: string, serve: Serve) {
+export function poste(B: string, MACHINE: string, serve: Serve, serveSecond?: Serve) {
   const base = B + '/.local/state/claude-pool'
   for (const d of [B + '/.config/yah', B + '/.claude', base + '/yah', base + '/sessions', base + '/sessions-archive', base + '/tasks', B + '/projet', B + '/transcripts']) fs.mkdirSync(d, { recursive: true })
   fs.writeFileSync(B + '/.config/yah/client.json', JSON.stringify({ url: URL_HERE, machine: MACHINE, token: 'essai', workspaceRoot: B }), { mode: 0o600 })
@@ -38,7 +40,8 @@ export function poste(B: string, MACHINE: string, serve: Serve) {
   process.env.PATH = `${B}/bin:${process.env.PATH}`
   fs.writeFileSync(adapter, `#!/bin/sh\n[ "$1" = open ] || exit 1\n[ -e ${B}/panne ] && { echo "pas de terminal" >&2; exit 1; }\ncat >> ${B}/ouvertures.jsonl\necho >> ${B}/ouvertures.jsonl\n[ -e ${B}/tard ] && { echo "délai dépassé" >&2; exit 1; }\necho "dans essai"\n`, { mode: 0o755 })
 
-  const seen = { contexts: 0 }
+  // answer : ce que la personne répond à une question posée à l'écran.
+  const seen = { contexts: 0, answer: (_text: string, _options: string[]): string => 'Annuler' }
   let version = 0
   const versions = new Map<string, number>()
   const signed: string[] = [], toasts: string[] = [], asked: string[] = []
@@ -65,12 +68,14 @@ export function poste(B: string, MACHINE: string, serve: Serve) {
     env: { get: async (name: string) => (name === 'SESSION_TERMINAL' ? adapter : undefined) },
     http: { fetch: async (url: string, o: any) => {
       if (o.headers['Yah-Role']) signed.push(decodeURIComponent(o.headers['Yah-Role']))
-      const { status, body } = await serve(o.method, url.slice(URL_HERE.length), o.body && JSON.parse(o.body), o.headers)
+      const isSecond = url.startsWith(`${URL_SECOND}/`)
+      if (isSecond && !serveSecond) throw new Error(`pas de seconde connexion : ${url}`)
+      const { status, body } = await (isSecond ? serveSecond! : serve)(o.method, url.slice((isSecond ? URL_SECOND : URL_HERE).length), o.body && JSON.parse(o.body), o.headers)
       return { status, text: JSON.stringify(body) }
     } },
     session: { info: async () => ({ transcriptPath: '' }) },
     prompt: { submit: async (o: any) => { asked.push(o.text) } },
-    ui: { toast: (text: string) => toasts.push(text), invalidate: (what: string) => { if (what === 'prompt.context') seen.contexts++ }, ask: async (text: string) => { asked.push(text); return 'Annuler' },
+    ui: { toast: (text: string) => toasts.push(text), invalidate: (what: string) => { if (what === 'prompt.context') seen.contexts++ }, ask: async (text: string, o: any) => { asked.push(text); return seen.answer(text, o?.options ?? []) },
       resolve: () => ({ Box: 'Box', Text: 'Text', Button: 'Button', Input: 'Input' }) },
   })
   // Une session : le mod en modules neufs, comme un processus à part.
@@ -85,7 +90,7 @@ export function poste(B: string, MACHINE: string, serve: Serve) {
     const [yah, roles, cards, tasks, registry, wake, identity, directory, groups, twins, store, threadsMod] = await Promise.all(
       ['yah', 'roles', 'cards', 'tasks', 'registry', 'wake', 'identity', 'directory', 'groups', 'twins', 'store', 'threads'].map(load))
     await yah.yahState($)
-    return { $, S, G, yah, roles, cards, tasks, registry, wake, identity, directory, groups, twins, store, threads: threadsMod }
+    return { $, S, G, load, yah, roles, cards, tasks, registry, wake, identity, directory, groups, twins, store, threads: threadsMod }
   }
   // Un tour de la relève : le vrai battement réseau, 31 s plus tard.
   async function pull(one: Awaited<ReturnType<typeof session>>) {

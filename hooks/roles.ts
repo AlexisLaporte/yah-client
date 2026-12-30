@@ -6,6 +6,7 @@ import { showStatus } from './status'
 import { GROUP, TRANSVERSE, actorRows, adoptedGroups, projectRow, renamer, setAdopted, textOf } from './store'
 import { stopBlocker, stopTwin, twinLabel, twinOf, twinPlace } from './twins'
 import { noteDeparture } from './departs'
+import { attach } from './rattachement'
 import { followHistory } from './historique'
 import { followTasks, moveTasksToRole, refreshTasks } from './tasks'
 import { key } from './util'
@@ -191,6 +192,7 @@ async function createRole($: any, name: string) {
 export async function chooseRole($: any, asked: string, isWarned = false): Promise<string> {
   const name = asked.trim()
   if (!name) return ''
+  await attach($)
   const found = await findRole($, name)
   const role = found?.name
   if (!role && (await archivedNamed($, name))) return `Le rôle « ${name} » est archivé : rien n'est changé.`

@@ -6,7 +6,9 @@ import { askContext } from './context'
 import { refreshDirectory } from './directory'
 import { findDirGroup } from './groups'
 import { readReleve } from './store'
+import { isUnchosen, prepareConnections } from './connexions'
 import { groupOf, loadIdentity } from './identity'
+import { attach } from './rattachement'
 import { LINE_HEAD, isLineTurn } from './fils'
 import { WAKE, defaultMaxOpen, threshold } from './wake'
 import { hasTools, refreshTools, startTools, toolCall } from './outils'
@@ -1218,6 +1220,14 @@ async function claudePid($: any): Promise<number> {
   return Number(pid)
 }
 
+// La conversation a changé d'organisation : les consignes gardées du dernier rendu sont de l'autre, et ne reviennent pas.
+async function dropLeftOrg($: any) {
+  if (!S.hasLeftOrg) return
+  S.hasLeftOrg = false
+  injected = injected.filter(one => !isOwnInstruction(one.path))
+  await update($, stack, () => injected)
+}
+
 let isBeating = false
 let beatSince = 0
 let isStuckTold = false
@@ -1233,6 +1243,7 @@ async function beat($: any) {
   isBeating = true
   isStuckTold = false
   beatSince = now
+  await dropLeftOrg($)
   // Aucun outil déclaré (rien de gardé sur le poste, yah muet au démarrage) : relus à chaque battement.
   if (!hasTools()) await refreshTools($)
   await tick($).catch((err: any) => tickFailed($, err)).finally(() => { isBeating = false })
@@ -1273,6 +1284,7 @@ export const register: Register = (on, options) => {
     S.isBackground = (await $.env.get('CLAUDE_CODE_SESSION_KIND')) === 'bg'
     WAKE.maxOpen = threshold('SESSION_WAKE_MAX_OPEN', await $.env.get('SESSION_WAKE_MAX_OPEN'), await defaultMaxOpen($))
     WAKE.minFreeGb = threshold('SESSION_WAKE_MIN_FREE_GB', await $.env.get('SESSION_WAKE_MIN_FREE_GB'), 4)
+    await prepareConnections($)
     await loadIdentity($, sid, transcript)
     await resumeTurn($)
     S.isStarted = true
@@ -1336,6 +1348,7 @@ export const register: Register = (on, options) => {
   on('tool.run', { tool: 'mcp__yah__project' as any }, async ($, e: any) => runTool($, e, 'project'))
 
   on('prompt.context', async ($, e, next) => {
+    await dropLeftOrg($)
     S.contextAt = await $.clock.now()
     if (S.contextCut) {
       S.contextCut = false
@@ -1483,7 +1496,7 @@ export const register: Register = (on, options) => {
   // à sa place, une ligne grisée, le nombre de ce qui attend et Maj+A.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
-    const isRoleless = !S.fiche && (await roles($)).length > 0
+    const isRoleless = !S.fiche && (isUnchosen() || (await roles($)).length > 0)
     const task = T.band[T.bandAt]
     const isHidden = !!task && T.isBandHidden
     if (!isRoleless && !task && !hasTasks() && !T.reread.length && !T.isUnfolded) return next(e)
@@ -1541,6 +1554,11 @@ export const register: Register = (on, options) => {
   // /role seul : la fiche du rôle en place, à modifier, ou le choix d'un rôle s'il n'y en a pas.
   // /role <nom> : ce rôle, ou créer sa fiche.
   on('command.run', { command: 'role' }, async ($, e) => {
+    try {
+      await attach($)
+    } catch (err: any) {
+      return { text: err?.message ?? String(err), isTextDisplayOnly: true }
+    }
     await refreshFiche($)
     const asked = e.args.trim()
     if (!asked) {

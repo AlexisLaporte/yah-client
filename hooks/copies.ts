@@ -1,8 +1,10 @@
+import { FIRST, isKnown, machineDir, sessionConnection } from './connexions'
+import type { Link } from './connexions'
 import { LIMITS, LOCAL_FILE } from './local'
 import { entries, isAlive, SID } from './registry'
 import { S } from './state'
 import type { Entry } from './state'
-import { GROUP, readReleve, renamer, yahDir } from './store'
+import { GROUP, readReleve, renamer } from './store'
 import type { ActorRow } from './store'
 import { forgetTalks, takeTalk } from './talks'
 import { exec, key, readJson, writeAtomic } from './util'
@@ -37,7 +39,7 @@ const LOCAL = { seen: '', allowed: [] as string[], uid: '' }
 // inconnu est dit une fois sans rien couper, pour qu'un réglage d'une version plus récente n'arrête pas celle-ci.
 // Seul ce que dit un contenu lu est gardé jusqu'au prochain changement du fichier ; un refus tenant au fichier
 // lui-même est relu à chaque fois (chmod ne change ni sa date ni sa taille).
-async function allowedGroups($: any): Promise<string[]> {
+async function allowedGroups($: any, via: Link): Promise<string[]> {
   const path = `${S.home}/.config/yah/${LOCAL_FILE}`
   const stat = await $.fs.stat(path).catch(() => undefined)
   if (stat?.kind !== 'file') {
@@ -46,64 +48,64 @@ async function allowedGroups($: any): Promise<string[]> {
   }
   const seen = `${stat.mtimeMs}:${stat.size}`
   if (seen !== LOCAL.seen) {
-    const allowed = await readLocal($, path)
+    const allowed = await readLocal($, path, via)
     Object.assign(LOCAL, { seen: allowed ? seen : '', allowed: allowed ?? [] })
   }
   return LOCAL.allowed
 }
 
 // Le rôle d'une session tel que yah le range, d'après la relève.
-async function actorOf($: any, role: string | undefined): Promise<ActorRow | undefined> {
-  return role ? (await readReleve($))?.actors.items[key((await renamer($))(role))] : undefined
+async function actorOf($: any, role: string | undefined, via: Link): Promise<ActorRow | undefined> {
+  return role ? (await readReleve($, via))?.actors.items[key((await renamer($, via))(role))] : undefined
 }
 
 // Depuis quand la session tient ce rôle dans ce groupe, d'après ce que la machine a vu ; undefined : inconnu.
-async function heldSince($: any, entry: Entry): Promise<number | undefined> {
-  const groupAt = (await actorOf($, entry.role))?.groupAt
+async function heldSince($: any, entry: Entry, via: Link): Promise<number | undefined> {
+  const groupAt = (await actorOf($, entry.role, via))?.groupAt
   return entry.roleAt && groupAt ? Math.max(entry.roleAt, groupAt) : undefined
 }
 
 // Les sessions dont la copie est permise. Le groupe est celui où yah range le rôle, d'après la relève, jamais celui
 // que la session déclare : un rôle inconnu de yah, archivé ou transverse, une session sans rôle, n'en ont aucun.
-async function permitted($: any, here: Entry[]): Promise<Entry[]> {
-  const allowed = await allowedGroups($)
+async function permitted($: any, here: Entry[], via: Link): Promise<Entry[]> {
+  const allowed = await allowedGroups($, via)
   if (!allowed.length) return []
   const kept: Entry[] = []
   for (const one of here) {
-    const actor = await actorOf($, one.role)
+    const actor = await actorOf($, one.role, via)
     if (actor?.status === 'active' && actor.group && allowed.includes(actor.group)) kept.push(one)
   }
   return kept
 }
 
 // Ce que le contenu du fichier permet ; undefined, refusé pour le fichier lui-même.
-async function readLocal($: any, path: string): Promise<string[] | undefined> {
+async function readLocal($: any, path: string, via: Link): Promise<string[] | undefined> {
   const uid = await sessionUid($)
   const listed = await exec($, ['ls', '-lLn', path])
   const [mode = '', , owner = ''] = String(listed.stdout).split(/\s+/)
   if (listed.exitCode !== 0 || mode[5] !== '-' || mode[8] !== '-' || mode.endsWith('+')) {
-    await logOnce($, `copie de la conversation coupée : ${path} ne doit être modifiable que par son propriétaire (mode ${mode || 'illisible'} ; chmod 644 ${path})`)
+    await logOnce($, `copie de la conversation coupée : ${path} ne doit être modifiable que par son propriétaire (mode ${mode || 'illisible'} ; chmod 644 ${path})`, via)
     return undefined
   }
   if (!uid || owner !== uid) {
-    await logOnce($, `copie de la conversation coupée : ${path} doit appartenir à l'utilisateur de la session (propriétaire ${owner || 'illisible'}, session ${uid || 'illisible'})`)
+    await logOnce($, `copie de la conversation coupée : ${path} doit appartenir à l'utilisateur de la session (propriétaire ${owner || 'illisible'}, session ${uid || 'illisible'})`, via)
     return undefined
   }
   const raw = await readJson($, path)
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    await logOnce($, `copie de la conversation coupée : ${path} n'est pas un objet JSON lisible`)
+    await logOnce($, `copie de la conversation coupée : ${path} n'est pas un objet JSON lisible`, via)
     return undefined
   }
   const unknown = Object.keys(raw).filter(one => !LOCAL_FIELDS.includes(one))
-  if (unknown.length) await logOnce($, `${path} : champs inconnus de cette version, ignorés : ${unknown.join(', ')}`)
-  return talkGroups($, path, raw.talkCopy)
+  if (unknown.length) await logOnce($, `${path} : champs inconnus de cette version, ignorés : ${unknown.join(', ')}`, via)
+  return talkGroups($, path, raw.talkCopy, via)
 }
 
 // Un champ d'une autre forme, ou un seul nom de groupe impossible, coupe la copie entière.
-async function talkGroups($: any, path: string, value: unknown): Promise<string[]> {
+async function talkGroups($: any, path: string, value: unknown, via: Link): Promise<string[]> {
   if (value === undefined || typeof value === 'boolean') return []
   if (Array.isArray(value) && value.every(one => typeof one === 'string' && GROUP.test(one))) return value
-  await logOnce($, `${path} : talkCopy : une liste de groupes attendue ; copie coupée`)
+  await logOnce($, `${path} : talkCopy : une liste de groupes attendue ; copie coupée`, via)
   return []
 }
 
@@ -124,7 +126,7 @@ const TALKS = { watched: [] as string[], askedAt: 0, oldAt: 0, isAsking: false, 
 export const WATCHED_FILE = 'regardees.json'
 
 function watchedPath() {
-  return `${yahDir()}/${WATCHED_FILE}`
+  return `${machineDir()}/${WATCHED_FILE}`
 }
 
 async function noteWatched($: any, now: number, talks: string[]) {
@@ -135,22 +137,24 @@ async function noteWatched($: any, now: number, talks: string[]) {
 }
 
 // Au battement, la session tenant le bail : qui regarde quoi, et la boucle des copies si quelqu'un regarde.
+// La première connexion seulement : talkCopy nomme ses groupes.
 export function copiesBeat($: any, now: number) {
+  if (!isKnown(FIRST)) return
   if (TALKS.isAsking || (TALKS.oldAt && now - TALKS.oldAt < OLD_MS)) return
   TALKS.isAsking = true
-  void askWatched($, now)
+  void askWatched($, now, FIRST)
     .catch((err: any) => (isUnreachable(err) ? undefined : logOnce($, `copie de la conversation : ${err?.message ?? err}`)))
     .finally(() => { TALKS.isAsking = false })
 }
 
-async function askWatched($: any, now: number) {
-  const machine = yahMachine()
+async function askWatched($: any, now: number, via: Link) {
+  const machine = yahMachine(via)
   if (!machine) return
-  if (!(await allowedGroups($)).length) {
+  if (!(await allowedGroups($, via)).length) {
     TALKS.watched = []
     return
   }
-  const reply = await call($, 'GET', `/machines/${machine}/talks`)
+  const reply = await call($, 'GET', `/machines/${machine}/talks`, undefined, via)
   if (reply.status === 404) return stopCopies(now)
   TALKS.oldAt = 0
   if (reply.status !== 200 || !Array.isArray(reply.body?.watched)) throw new Error(`GET /machines/${machine}/talks : réponse inattendue (${reply.status})`)
@@ -158,7 +162,7 @@ async function askWatched($: any, now: number) {
   TALKS.askedAt = now
   if (TALKS.watched.length && !TALKS.isRunning) {
     TALKS.isRunning = true
-    void round($)
+    void round($, via)
   }
 }
 
@@ -171,46 +175,46 @@ function stopCopies(now: number) {
 
 type Taken = { sid: string; body: unknown }
 
-async function round($: any) {
+async function round($: any, via: Link = sessionConnection()) {
   try {
     const now = await $.clock.now()
-    if (now - TALKS.askedAt > WATCHED_STALE_MS || !(await isLeaseHolder($)) || !(await allowedGroups($)).length) TALKS.watched = []
-    const talks = await takeAll($, now)
+    if (now - TALKS.askedAt > WATCHED_STALE_MS || !(await isLeaseHolder($)) || !(await allowedGroups($, via)).length) TALKS.watched = []
+    const talks = await takeAll($, now, via)
     forgetTalks(talks.map(one => one.sid))
     // Noter d'abord, envoyer ensuite : une copie ne part jamais sans que sa session le montre ; la note ratée
     // (une erreur), rien ne part.
     await noteWatched($, now, talks.map(one => one.sid))
-    await sendAll($, now, talks)
+    await sendAll($, now, talks, via)
     // Plus personne ne regarde (409) : le signe s'en va aussitôt, sans attendre que la note vieillisse.
     if (!TALKS.watched.length) await noteWatched($, now, [])
   } catch (err: any) {
-    if (!isUnreachable(err)) await logOnce($, `copie de la conversation : ${err?.message ?? err}`).catch(() => undefined)
+    if (!isUnreachable(err)) await logOnce($, `copie de la conversation : ${err?.message ?? err}`, via).catch(() => undefined)
   }
   if (!TALKS.watched.length) {
     forgetTalks([])
     TALKS.isRunning = false
     return
   }
-  $.clock.after(COPY_MS, () => void round($))
+  $.clock.after(COPY_MS, () => void round($, via))
 }
 
 // Les copies des sessions regardées et permises de cette machine, prises en mémoire seulement.
-async function takeAll($: any, now: number): Promise<Taken[]> {
+async function takeAll($: any, now: number, via: Link): Promise<Taken[]> {
   const taken: Taken[] = []
   if (!TALKS.watched.length) return taken
-  const here = (await entries($)).filter(one => isAlive(one, now) && one.closedAt === undefined && TALKS.watched.includes(one.sid))
-  for (const entry of await permitted($, here)) {
-    const body = await takeTalk($, entry, await heldSince($, entry))
+  const here = (await entries($, undefined, via)).filter(one => isAlive(one, now) && one.closedAt === undefined && TALKS.watched.includes(one.sid))
+  for (const entry of await permitted($, here, via)) {
+    const body = await takeTalk($, entry, await heldSince($, entry, via))
     if (body) taken.push({ sid: entry.sid, body })
   }
   return taken
 }
 
-async function sendAll($: any, now: number, taken: Taken[]) {
-  const machine = yahMachine()
+async function sendAll($: any, now: number, taken: Taken[], via: Link) {
+  const machine = yahMachine(via)
   if (!machine) return
   for (const { sid, body } of taken) {
-    const reply = await call($, 'PUT', `/machines/${machine}/talks/${sid}`, { body, isWrite: true })
+    const reply = await call($, 'PUT', `/machines/${machine}/talks/${sid}`, { body, isWrite: true }, via)
     if (reply.status === 409) TALKS.watched = TALKS.watched.filter(one => one !== sid)
     else if (reply.status === 404) return stopCopies(now)
     else if (reply.status !== 204) throw new Error(`PUT /machines/${machine}/talks/${sid} : réponse inattendue (${reply.status})`)

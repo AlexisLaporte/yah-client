@@ -1,3 +1,5 @@
+import { rootDir, sessionConnection } from './connexions'
+import type { Link } from './connexions'
 import { closeTyped, openTyped, reopenTyped } from './invite'
 import { screenOf } from './vues'
 import { PRIORITIES, S, T, ASK_TOOL, TASK_TOOL } from './state'
@@ -63,8 +65,13 @@ function ownerOf(role: string | undefined, sid: string) {
   return role ? `role-${key(role)}` : `sid-${sid}`
 }
 
-export function tasksPath(owner: string) {
-  return `${S.base}/tasks/${encodeURIComponent(owner)}.json`
+// La liste d'un rôle est à son organisation, celle d'une session sans rôle au poste.
+function tasksDir(owner: string, via: Link = sessionConnection()) {
+  return `${owner.startsWith('role-') ? rootDir(via) : S.base}/tasks`
+}
+
+export function tasksPath(owner: string, via: Link = sessionConnection()) {
+  return `${tasksDir(owner, via)}/${encodeURIComponent(owner)}.json`
 }
 
 // Le fichier absent : aucune tâche. Illisible : une erreur, jamais une liste vide qui le masquerait.
@@ -83,8 +90,9 @@ export function emptyList(): TaskList {
 // Chaque écriture applique la règle des files (queues.ts).
 export async function writeTasks($: any, list: TaskList, owner: string = taskOwner()) {
   settle(list, await $.clock.now())
-  const made = await exec($, ['mkdir', '-p', `${S.base}/tasks`])
-  if (made.exitCode !== 0) throw new Error(`${S.base}/tasks : ${made.stderr.trim()}`)
+  const dir = tasksDir(owner)
+  const made = await exec($, ['mkdir', '-p', dir])
+  if (made.exitCode !== 0) throw new Error(`${dir} : ${made.stderr.trim()}`)
   await writeAtomic($, tasksPath(owner), `${JSON.stringify(list, null, 2)}\n`)
 }
 

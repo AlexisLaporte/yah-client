@@ -1,4 +1,5 @@
 import { archivedNamed, titleOf } from './cards'
+import { isShared, labelOf, sessionConnection } from './connexions'
 import { WATCHED_FILE } from './copies'
 import { LOCAL } from './local'
 import { projectRow, readReleve } from './store'
@@ -23,6 +24,10 @@ const GROUP_COLORS: Record<string, string> = {
 // attendent la personne sont signalées par les titres d'onglets du terminal.
 export async function showStatus($: any) {
   const next: Status = { group: S.group }
+  if (isShared()) {
+    const one = sessionConnection()
+    next.organisation = one ? labelOf(one) : 'organisation à choisir'
+  }
   const color = S.group && (await projectRow($, S.group))?.color
   if (color) next.groupColor = GROUP_COLORS[color]
   // La conversation part du programme du direct ou, là où il ne tourne pas, de la session du bail (copies.ts).
@@ -74,6 +79,7 @@ export async function signWatched($: any) {
 export function statusRow($: any, e: any) {
   const { Box, Text } = $.ui.resolve(e)
   const items: any[] = []
+  if (L.status.organisation) items.push(<Text key="organisation" dimColor>{L.status.organisation}</Text>)
   if (L.status.role) items.push(<Text key="role"><Text dimColor>rôle </Text><Text bold>{L.status.role}</Text></Text>)
   if (L.status.group) items.push(<Text key="group"><Text dimColor>groupe </Text><Text color={L.status.groupColor}>{L.status.group}</Text></Text>)
   if (L.status.teams) items.push(<Text key="teams"><Text dimColor>équipe </Text>{L.status.teams}</Text>)

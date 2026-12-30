@@ -110,6 +110,12 @@ export function closeHistory($: any) {
   $.ui.invalidate('ui.render')
 }
 
+// La conversation est d'une autre organisation : une lecture en cours est jetée.
+export function forgetHistory() {
+  round++
+  Object.assign(H, { isShown: false, query: '', role: undefined, rows: [], next: null, at: 0, opened: undefined, isLoading: false, told: undefined })
+}
+
 // Le rôle a changé de nom : la vue ouverte se relit sous le nouveau.
 export async function followHistory($: any) {
   if (H.isShown) await loadHistory($)

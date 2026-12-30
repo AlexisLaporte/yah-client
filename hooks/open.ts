@@ -1,4 +1,6 @@
 import { archivedOf } from './cards'
+import { sessionConnection } from './connexions'
+import type { Link } from './connexions'
 import { findDirGroup, groupOfRole } from './groups'
 import { claimOpening, holderOf } from './holder'
 import { entries, entryPath, isAlive, wakeMarkPath, who } from './registry'
@@ -115,12 +117,12 @@ async function blockerOf($: any, entry: Entry): Promise<string | undefined> {
 // Rouvre des sessions fermées : en onglets dans la fenêtre où tournait la
 // première, si elle est encore ouverte, sinon dans une fenêtre vivante de son
 // groupe, sinon dans une nouvelle fenêtre.
-export async function reopen($: any, asked: Entry[]): Promise<string> {
+export async function reopen($: any, asked: Entry[], via: Link = sessionConnection()): Promise<string> {
   const list: Entry[] = []
   const refused: string[] = []
   const held: string[] = []
   for (const one of asked) {
-    if (await archivedOf($, one)) {
+    if (await archivedOf($, one, via)) {
       refused.push(who(one))
       continue
     }
@@ -131,28 +133,28 @@ export async function reopen($: any, asked: Entry[]): Promise<string> {
   const note = (refused.length ? ` Non rouvertes, rôle archivé : ${refused.join(', ')}.` : '') +
     (held.length ? ` Non rouvertes, déjà ouvertes ici, sans mod qui réponde, souvent parce qu'une question attend à leur écran (elles liront leur courrier ensuite) : ${held.join(', ')}.` : '')
   if (!list.length) throw new NotOpened(held.length ? 'held' : 'failed', `rien à rouvrir.${note}`)
-  return (await reopenTabs($, list)) + note
+  return (await reopenTabs($, list, via)) + note
 }
 
 // Le groupe d'une session inscrite : celui de son rôle, sinon celui de son
 // dossier, l'emportent sur celui qu'elle avait à sa fermeture, qui peut dater
 // d'avant ces réglages ou venir de la fenêtre où elle tournait.
-async function groupOf($: any, entry: Entry): Promise<string | undefined> {
-  const byRole = entry.role ? (await groupOfRole($, entry.role))?.name : undefined
+async function groupOf($: any, entry: Entry, via: Link): Promise<string | undefined> {
+  const byRole = entry.role ? (await groupOfRole($, entry.role, via))?.name : undefined
   return byRole ?? (await findDirGroup($, entry.cwd)) ?? entry.group
 }
 
 // L'onglet s'ouvre près de la fenêtre où tournait la première session, sinon d'une session vivante de son groupe.
-async function hostOf($: any, first: Entry): Promise<{ host?: Entry; group?: string }> {
+async function hostOf($: any, first: Entry, via: Link): Promise<{ host?: Entry; group?: string }> {
   const now = await $.clock.now()
-  const group = await groupOf($, first)
-  const alive = (await entries($)).filter(one => isAlive(one, now) && one.term)
+  const group = await groupOf($, first, via)
+  const alive = (await entries($, undefined, via)).filter(one => isAlive(one, now) && one.term)
   const window = first.term?.window
   return { host: (window ? alive.find(one => one.term!.window === window) : undefined) ?? (group ? alive.find(one => one.group === group) : undefined), group }
 }
 
-async function reopenTabs($: any, list: Entry[]): Promise<string> {
-  const { host, group } = await hostOf($, list[0]!)
+async function reopenTabs($: any, list: Entry[], via: Link): Promise<string> {
+  const { host, group } = await hostOf($, list[0]!, via)
   const tabs: { cwd: string; command: string; name: string }[] = []
   for (const one of list) tabs.push({ cwd: one.cwd, command: await resumeCommand($, one), name: one.role ?? who(one) })
   let where: string
@@ -174,8 +176,8 @@ async function reopenTabs($: any, list: Entry[]): Promise<string> {
 // dernière session ; ce dossier disparu, celui du groupe du rôle dans yah, s'il existe ici ; sinon rien ne
 // s'ouvre, jamais dans le dossier personnel.
 // Rend l'identifiant lancé.
-export async function openFresh($: any, last: Entry, now: number): Promise<string> {
-  const cwd = await freshFolder($, last)
+export async function openFresh($: any, last: Entry, now: number, via: Link): Promise<string> {
+  const cwd = await freshFolder($, last, via)
   const refuse = (err: any) => {
     throw new NotOpened('account', `session neuve pour « ${last.role} » impossible : ${err?.message ?? err}. Aucun autre profil n'est pris à la place`)
   }
@@ -188,8 +190,8 @@ export async function openFresh($: any, last: Entry, now: number): Promise<strin
   if (holder) throw new NotOpened('held', `session neuve de « ${last.role} » déjà lancée, pas encore démarrée (${holder})`)
   const sid = isRetry ? last.sid : crypto.randomUUID()
   const command = [...account, 'claude', '--session-id', sid].map(quoted).join(' ')
-  const entry: Entry = { sid, org: last.org, name: undefined, role: last.role, group: last.group, cwd, profile, transcript: '', busy: false, at: now, mod: last.mod, plugin: last.plugin }
-  const { host, group } = await hostOf($, last)
+  const entry: Entry = { sid, orgId: last.orgId, name: undefined, role: last.role, group: last.group, cwd, profile, transcript: '', busy: false, at: now, mod: last.mod, plugin: last.plugin }
+  const { host, group } = await hostOf($, last, via)
   await writeAtomic($, entryPath(sid), JSON.stringify(entry))
   await writeAtomic($, wakeMarkPath(sid), String(now))
   try {
@@ -204,11 +206,11 @@ export async function isDir($: any, path: string | undefined): Promise<boolean> 
   return !!path && (await $.fs.stat(path).catch(() => undefined))?.kind === 'dir'
 }
 
-async function freshFolder($: any, last: Entry): Promise<string> {
+async function freshFolder($: any, last: Entry, via: Link): Promise<string> {
   if (await isDir($, last.cwd)) return last.cwd
-  const group = last.role ? (await actorRows($)).find(one => key(one.name) === key(last.role!))?.group : undefined
+  const group = last.role ? (await actorRows($, via)).find(one => key(one.name) === key(last.role!))?.group : undefined
   if (!group) throw new NotOpened('folder', `session neuve pour « ${last.role} » impossible : son dossier ${last.cwd} n'existe plus, et le rôle n'a pas de groupe dans yah`)
-  const place = await groupFolder($, group)
+  const place = await groupFolder($, group, via)
   if ('refusal' in place) throw new NotOpened('folder', `session neuve pour « ${last.role} » impossible : son dossier ${last.cwd} n'existe plus, et ${place.refusal}`)
   return place.folder
 }

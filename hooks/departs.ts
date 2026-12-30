@@ -1,3 +1,5 @@
+import { machineOf, rootDir, sessionConnection, stateDir } from './connexions'
+import type { Link } from './connexions'
 import { S } from './state'
 import { renamer } from './store'
 import { key, readJson, writeAtomic } from './util'
@@ -11,13 +13,13 @@ import { logOnce, yahDepartures } from './yah'
 
 export type Departure = { role: string; at: number; sid: string; machine?: string }
 
-function departuresDir() {
-  return `${S.base}/departs`
+function departuresDir(via: Link = sessionConnection()) {
+  return `${rootDir(via)}/departs`
 }
 
-// Ce qui a déjà été dit au journal (rôle → l'heure du départ), pour toutes les sessions du poste.
-function saidPath() {
-  return `${S.base}/yah/departs-dits.json`
+// Ce qui a déjà été dit au journal (rôle → l'heure du départ), pour toutes les sessions de l'organisation sur ce poste.
+function saidPath(via: Link) {
+  return `${stateDir(via)}/departs-dits.json`
 }
 
 export async function noteDeparture($: any, role: string) {
@@ -25,12 +27,12 @@ export async function noteDeparture($: any, role: string) {
   await writeAtomic($, `${departuresDir()}/${encodeURIComponent(key(role))}.json`, JSON.stringify(left))
 }
 
-async function notedHere($: any): Promise<Departure[]> {
-  if (!(await $.fs.exists(departuresDir()))) return []
+async function notedHere($: any, via: Link): Promise<Departure[]> {
+  if (!(await $.fs.exists(departuresDir(via)))) return []
   const found: Departure[] = []
-  for (const one of await $.fs.list(departuresDir())) {
+  for (const one of await $.fs.list(departuresDir(via))) {
     if (one.kind !== 'file' || !one.name.endsWith('.json')) continue
-    const left = await readJson($, `${departuresDir()}/${one.name}`)
+    const left = await readJson($, `${departuresDir(via)}/${one.name}`)
     if (typeof left?.role === 'string' && typeof left.at === 'number') found.push(left)
   }
   return found
@@ -38,12 +40,12 @@ async function notedHere($: any): Promise<Departure[]> {
 
 // Le dernier départ de chaque rôle, par clé de son nom actuel. yah date un départ de la publication qui le
 // montre : pour celui que ce poste a noté lui-même, l'heure du poste est la bonne.
-export async function lastDepartures($: any): Promise<Map<string, Departure>> {
-  const current = await renamer($)
-  const here = await notedHere($)
-  const isNoted = (one: Departure) => one.machine === S.machine && here.some(own => own.sid === one.sid && key(current(own.role)) === key(current(one.role)))
+export async function lastDepartures($: any, via: Link): Promise<Map<string, Departure>> {
+  const current = await renamer($, via)
+  const here = await notedHere($, via)
+  const isNoted = (one: Departure) => one.machine === machineOf(via) && here.some(own => own.sid === one.sid && key(current(own.role)) === key(current(one.role)))
   const last = new Map<string, Departure>()
-  for (const one of [...here, ...(await yahDepartures($)).filter(one => !isNoted(one))]) {
+  for (const one of [...here, ...(await yahDepartures($, via)).filter(one => !isNoted(one))]) {
     const role = key(current(one.role))
     if (one.at > (last.get(role)?.at ?? 0)) last.set(role, one)
   }
@@ -51,10 +53,10 @@ export async function lastDepartures($: any): Promise<Map<string, Departure>> {
 }
 
 // Un réveil retenu se dit une fois par départ (le verrou du réveil est tenu : une seule session écrit).
-export async function tellKeptClosed($: any, role: string, left: Departure) {
-  const said: Record<string, number> = (await readJson($, saidPath())) ?? {}
+export async function tellKeptClosed($: any, role: string, left: Departure, via: Link) {
+  const said: Record<string, number> = (await readJson($, saidPath(via))) ?? {}
   if (said[key(role)] === left.at) return
-  await writeAtomic($, saidPath(), JSON.stringify({ ...said, [key(role)]: left.at }))
+  await writeAtomic($, saidPath(via), JSON.stringify({ ...said, [key(role)]: left.at }))
   const when = new Date(left.at).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
-  await logOnce($, `réveil : « ${role} » n'est pas rouvert, sa session (${left.sid.slice(0, 8)}${left.machine ? `, ${left.machine}` : ''}) l'a quitté pour un autre rôle le ${when}, et aucune ne l'a repris depuis`)
+  await logOnce($, `réveil : « ${role} » n'est pas rouvert, sa session (${left.sid.slice(0, 8)}${left.machine ? `, ${left.machine}` : ''}) l'a quitté pour un autre rôle le ${when}, et aucune ne l'a repris depuis`, via)
 }

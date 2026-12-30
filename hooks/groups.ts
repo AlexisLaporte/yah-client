@@ -1,3 +1,5 @@
+import { sessionConnection } from './connexions'
+import type { Link } from './connexions'
 import { actorRows, shownGroups, textOf, textsStamp } from './store'
 import type { ActorRow } from './store'
 import { G, S } from './state'
@@ -84,15 +86,15 @@ function treeOf(group: string, actors: ActorRow[]): Pick<Group, 'members' | 'par
 }
 
 // Les groupes lus ici, relus quand le cache change. Un arbre fautif est écarté et signalé, jamais lu à moitié.
-export async function loadGroups($: any): Promise<Group[]> {
-  const signature = await textsStamp($)
+export async function loadGroups($: any, via: Link = sessionConnection()): Promise<Group[]> {
+  const signature = await textsStamp($, via)
   if (signature === G.groupCache.signature) return G.groupCache.groups
   const groups: Group[] = []
   const errors: string[] = []
-  const actors = await actorRows($)
-  for (const name of await shownGroups($)) {
+  const actors = await actorRows($, via)
+  for (const name of await shownGroups($, via)) {
     try {
-      groups.push({ name, path: `yah://${name}/brief`, ...briefParts((await textOf($, 'brief', name))?.body), ...treeOf(name, actors) })
+      groups.push({ name, path: `yah://${name}/brief`, ...briefParts((await textOf($, 'brief', name, via))?.body), ...treeOf(name, actors) })
     } catch (err: any) {
       errors.push(err?.message ?? String(err))
     }
@@ -103,8 +105,8 @@ export async function loadGroups($: any): Promise<Group[]> {
 }
 
 // Le groupe qui nomme ce rôle (le premier, si deux le nomment).
-export async function groupOfRole($: any, name: string): Promise<Group | undefined> {
-  return (await loadGroups($)).find(one => one.members.some(member => key(member) === key(name)))
+export async function groupOfRole($: any, name: string, via: Link = sessionConnection()): Promise<Group | undefined> {
+  return (await loadGroups($, via)).find(one => one.members.some(member => key(member) === key(name)))
 }
 
 // Le superviseur d'un rôle : son parent dans l'arbre de son groupe.

@@ -4,6 +4,8 @@
 
 Chaque essai a son dossier personnel vide, sa copie du mod et sa base.
 """
+import contextlib
+import importlib
 import importlib.util
 import json
 import os
@@ -12,13 +14,17 @@ import socket
 import subprocess
 import threading
 import time
+import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 import psycopg
 import pytest
 import uvicorn
-from conftest import actor, seat, text
+from conftest import Machine, actor, make_app, pg_bin, seat, text
+from fastapi.testclient import TestClient
 from yah.app import create_app
+from yah.auth import new_token, token_digest
 from yah.entry import ByPassword, new_hash
 
 HERE = Path(__file__).resolve().parent
@@ -67,6 +73,10 @@ def test_attente(tmp_path):
 
 def test_organisations(tmp_path):
     run("organisations.mts", tmp_path)
+
+
+def test_seule(tmp_path):
+    run("seule.mts", tmp_path)
 
 
 def test_masque(tmp_path):
@@ -170,19 +180,60 @@ def test_ouvrir_reel(app_database, machines, tmp_path):
 
 def run_with_yah(name, app_database, machines, tmp_path):
     here, other = machines.values()
+    with served(app_database) as url:
+        run(name, tmp_path, YAH_URL=url, MACHINE_HERE=here.name, TOKEN_HERE=here.token,
+            MACHINE_OTHER=other.name, TOKEN_OTHER=other.token)
+
+
+@contextmanager
+def served(app_database, **options):
+    """yah sur une base, à une adresse de ce poste, le temps d'un banc."""
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
-    app = create_app(app_database, entry=ByPassword("Camille", new_hash("mot de passe d'essai")))
+    app = create_app(app_database, entry=ByPassword("Camille", new_hash("mot de passe d'essai")), **options)
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error"))
     threading.Thread(target=server.run, daemon=True).start()
     while not server.started:
         time.sleep(0.05)
     try:
-        run(name, tmp_path, YAH_URL=f"http://127.0.0.1:{port}", MACHINE_HERE=here.name, TOKEN_HERE=here.token,
-            MACHINE_OTHER=other.name, TOKEN_OTHER=other.token)
+        yield f"http://127.0.0.1:{port}"
     finally:
         server.should_exit = True
+
+
+def knows_organisation() -> bool:
+    if importlib.util.find_spec("yah.space") is None:
+        return False
+    return "id" in importlib.import_module("yah.space").Space.__dataclass_fields__
+
+
+@pytest.mark.skipif(not knows_organisation(), reason="ce yah ne rend pas l'identifiant de son organisation")
+def test_connexions(server, tmp_path):
+    """Deux organisations : deux bases, deux serveurs, les mêmes noms de rôle et les mêmes numéros de demande."""
+    from yah.space import Space
+
+    env = {}
+    with contextlib.ExitStack() as open_until_end:
+        for place, name in (("ONE", "atelier"), ("TWO", "jardin")):
+            base = f"b_{uuid.uuid4().hex[:12]}"
+            with psycopg.connect(server["admin"], autocommit=True) as conn:
+                conn.execute(f"CREATE DATABASE {base} TEMPLATE yah_template OWNER yah_owner")
+            ident, token = str(uuid.uuid4()), new_token()
+            owner = f"postgresql://yah_owner@/{base}?host={server['sock']}"
+            with psycopg.connect(owner) as conn:
+                # Copiées du même modèle, les deux bases ont le même identifiant.
+                conn.execute("UPDATE identity SET id = %s", (ident,))
+                conn.execute("INSERT INTO machines (name, token_sha256) VALUES (%s, %s)", (f"poste-{name}", token_digest(token)))
+            address = f"postgresql://yah_app@/{base}?host={server['sock']}"
+            client = open_until_end.enter_context(TestClient(make_app(address)))
+            here = Machine(client, f"poste-{name}", token)
+            seat(here, "essai", "essai dev", "essai ops")
+            for role in ("chief alpha", "essai dev", "essai ops"):
+                assert text(here, f"/actors/{role.replace(' ', '%20')}/card", f"# {role}\nRôle : tu tiens {role}, au {name}.\n").status_code == 200
+            url = open_until_end.enter_context(served(address, space=Space(name=name)))
+            env |= {f"URL_{place}": url, f"BASE_{place}": owner, f"ORG_{place}": ident, f"MACHINE_{place}": here.name, f"TOKEN_{place}": token}
+        run("connexions.mts", tmp_path, PSQL=pg_bin("psql"), **env)
 
 
 def test_ecriture(tmp_path):

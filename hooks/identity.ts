@@ -1,6 +1,9 @@
 import { isTransverse, readFiche } from './cards'
+import { connectionFor, followSession, isSameOrg, orgOf } from './connexions'
+import { organisationChanged } from './rattachement'
 import { claimPath, entryPath, isAlive, readEntry, writeEntry } from './registry'
 import { G, S } from './state'
+import type { Entry } from './state'
 import { showStatus } from './status'
 import { CHUNK, argAfter, key, lastTitle, launchArgs, readJson, writeAtomic } from './util'
 import { askContext } from './context'
@@ -33,10 +36,13 @@ function derivedFrom(head: string): string | undefined {
 // L'identité d'une conversation telle qu'on la lit (registre, transcript, lancement),
 // posée ensuite sur S d'un coup par applyIdentity.
 // roleAt : depuis quand elle tient ce rôle, d'après sa propre inscription ; un rôle hérité l'est de maintenant.
-type Identity = { name?: string; role?: string; roleAt?: number; leftGroup?: string; forkLeft?: string; pendingName?: string }
+// org : son organisation (connexions.ts, orgOf) ; '' : pas encore choisie.
+type Identity = { org: string | undefined; name?: string; role?: string; roleAt?: number; leftGroup?: string; forkLeft?: string; pendingName?: string }
 
 // Sans await : une inscription écrite entre deux champs (un outil, un tour) mêlerait deux identités.
 function applyIdentity(id: Identity) {
+  S.org = id.org
+  followSession()
   S.name = id.name
   S.role = id.role
   S.roleAt = id.roleAt
@@ -63,18 +69,27 @@ async function inheritFromFork($: any, id: Identity, transcript: string, left?: 
     id.name = origin.name
     id.pendingName = origin.name
   }
-  if (!origin.role) return
+  if (!inheritOrg(id, origin) || !origin.role) return
   id.role = origin.role
   id.roleAt = await $.clock.now()
   id.leftGroup = origin.leftGroup
 }
 
+// Une conversation qui n'a pas choisi son organisation prend celle de son origine. Faux : elle est d'une autre, et le rôle
+// de l'origine n'est pas pour elle.
+function inheritOrg(id: Identity, origin: Entry): boolean {
+  if (id.org === '') id.org = orgOf(origin)
+  return isSameOrg(id.org, orgOf(origin))
+}
+
 export async function retryForkRole($: any) {
   if (S.forkLeft === undefined) return
   if (S.role) { S.forkLeft = undefined; return }
-  const id: Identity = { name: S.name, role: S.role, roleAt: S.roleAt, leftGroup: S.leftGroup }
+  const before = S.org
+  const id: Identity = { org: S.org, name: S.name, role: S.role, roleAt: S.roleAt, leftGroup: S.leftGroup }
   await inheritFromFork($, id, S.transcript, S.forkLeft || undefined)
   applyIdentity(id)
+  if (!isSameOrg(before, S.org)) await organisationChanged($)
   if (!S.role) return
   S.fiche = await readFiche($, S.role)
   S.group = groupOf()
@@ -87,12 +102,13 @@ async function readIdentity($: any, sid: string, transcript: string, isAdopted: 
   const mine = await readEntry($, sid)
   // Les arguments de lancement (-n, -r) valent pour la session lancée, pas pour celle reprise ensuite par /resume.
   const args = isAdopted ? [] : await launchArgs($)
-  const id: Identity = { name: (await lastTitle($, transcript, 16 * CHUNK)) ?? argAfter(args, ['-n', '--name']) ?? mine?.name, role: mine?.role, roleAt: mine?.role ? mine.roleAt ?? (await $.clock.now()) : undefined, leftGroup: mine?.leftGroup }
+  const id: Identity = { org: mine ? orgOf(mine) : '', name: (await lastTitle($, transcript, 16 * CHUNK)) ?? argAfter(args, ['-n', '--name']) ?? mine?.name, role: mine?.role, roleAt: mine?.role ? mine.roleAt ?? (await $.clock.now()) : undefined, leftGroup: mine?.leftGroup }
   if (id.role) return id
   // --resume prend un identifiant ou le chemin du transcript (claude --fork-session, service d'arrière-plan).
   const resumed = argAfter(args, ['-r', '--resume'])?.replace(/^.*\//, '').replace(/\.jsonl$/, '')
   if (resumed && resumed !== sid) {
-    const parent = await readEntry($, resumed)
+    const found = await readEntry($, resumed)
+    const parent = found && inheritOrg(id, found) ? found : undefined
     id.role = parent?.role
     if (id.role) id.roleAt = await $.clock.now()
     id.leftGroup = parent?.leftGroup
@@ -133,7 +149,8 @@ export async function adoptSession($: any, sid: string) {
   const left = S.sid
   const transcript = (await $.session.info()).transcriptPath ?? ''
   const id = await readIdentity($, sid, transcript, true, left)
-  const fiche = await readFiche($, id.role)
+  const fiche = await readFiche($, id.role, connectionFor(id.org))
+  const before = S.org
   // Le nouvel identifiant et son identité d'un coup, sans await : jusque-là, ce qui s'inscrit
   // le fait sous l'ancien identifiant avec l'ancienne identité.
   S.sid = sid
@@ -150,6 +167,7 @@ export async function adoptSession($: any, sid: string) {
   const old = await readEntry($, left)
   if (old && !old.closedAt && old.pid === S.pid) await writeAtomic($, entryPath(left), JSON.stringify({ ...old, closedAt: await $.clock.now() }))
   S.heldBy = undefined
+  if (!isSameOrg(before, S.org)) await organisationChanged($)
   await askContext($)
 }
 

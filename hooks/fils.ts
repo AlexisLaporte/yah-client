@@ -230,6 +230,14 @@ export async function noteAnnounced($: any, marks: Record<string, number>) {
   await update($, announced, (known: Record<string, number>) => ({ ...known, ...marks }))
 }
 
+// La conversation est d'une autre organisation : ses fils ont d'autres numéros.
+export async function forgetNews($: any) {
+  byPerson.clear()
+  await update($, announced, () => ({}))
+  await update($, toldUnread, () => ({}))
+  await update($, waitingSince, () => ({}))
+}
+
 // Ce que ce rôle a posé à la personne et qui vit encore : ses questions ouvertes, les demandes à deux dont il lui a donné
 // le tour, qui que soit leur auteur, et ses infos non lues. Une demande rangée jusqu'à son jour n'y est que s'il lui
 // reste à en lire un message.

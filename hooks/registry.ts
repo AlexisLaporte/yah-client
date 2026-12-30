@@ -1,9 +1,10 @@
+import { FIRST, isKnown, machineOf, orgOf, ownerOf, owns, sessionConnection, sessionOrg } from './connexions'
+import type { Link } from './connexions'
 import { PLUGIN, S, T } from './state'
 import type { Entry, Place } from './state'
 import { renamer } from './store'
 import { exec, key, readJson, since, writeAtomic } from './util'
 import { loadedMod } from './version'
-import { organisation } from './yah'
 
 // ---------- Registre ----------
 
@@ -26,9 +27,9 @@ function archivePath(sid: string) {
 }
 
 // L'inscription d'une session, encore au registre ou déjà archivée (une vieille session reprise).
-export async function readEntry($: any, sid: string): Promise<Entry | undefined> {
+export async function readEntry($: any, sid: string, via: Link = sessionConnection()): Promise<Entry | undefined> {
   const entry: Entry | undefined = (await readJson($, entryPath(sid))) ?? (await readJson($, archivePath(sid)))
-  return entry && underCurrentRole(entry, await renamer($))
+  return entry && underCurrentRole(entry, await renamer($, ownerOf(entry) ?? via))
 }
 
 // Une inscription, sous le nom actuel de son rôle : le fichier d'une session fermée garde celui qu'elle avait.
@@ -83,7 +84,7 @@ async function lastTurn($: any, sid: string): Promise<LastTurn> {
 
 // Le registre lu pendant le battement en cours : ses étapes le partagent ; une lecture fraîche (prise de rôle)
 // le relit et renouvelle la photo.
-let snapshot: { beat: number; listed: Listed[] } | undefined
+let snapshot: { beat: number; listed: Owned[] } | undefined
 
 export function forgetRegistrySnapshot() {
   snapshot = undefined
@@ -98,10 +99,10 @@ function isClosing(sid: string, now: number) {
   return closing?.sid === sid && now - closing.at < CLOSING_MS
 }
 
-function entryNow(now: number, mod: string, last: LastTurn, org: string | undefined): Omit<Entry, 'at'> {
+function entryNow(now: number, mod: string, last: LastTurn): Omit<Entry, 'at'> {
   if (busyMark?.busy !== S.busy) busyMark = { busy: S.busy, at: now }
   return {
-    sid: S.sid, org, name: S.name, role: S.role, roleAt: S.roleAt, leftGroup: S.leftGroup, group: S.group, cwd: S.cwd,
+    sid: S.sid, orgId: sessionOrg(), name: S.name, role: S.role, roleAt: S.roleAt, leftGroup: S.leftGroup, group: S.group, cwd: S.cwd,
     profile: last.profile, transcript: S.transcript, term: S.term, busy: S.busy,
     ...waitingOf(),
     awaits: S.busy ? undefined : S.awaits,
@@ -139,7 +140,7 @@ export async function closeEntry($: any, now: number, mayStop = false) {
   if (!S.sid || S.isOneShot || !S.isStarted) return
   closing = { sid: S.sid, at: now }
   lastWritten = { text: '', at: 0 }
-  const entry: Entry = { ...entryNow(now, await loadedMod($), await lastTurn($, S.sid), await organisation($)), closedAt: now, at: now }
+  const entry: Entry = { ...entryNow(now, await loadedMod($), await lastTurn($, S.sid)), closedAt: now, at: now }
   const out = await exec($, ['setsid', '-f', 'sh', '-c', `exec >/dev/null 2>&1 </dev/null${CLOSE_SCRIPT}`, 'sh', entryPath(entry.sid), JSON.stringify(entry), String(S.pid), mayStop ? 'extinction' : ''])
   if (out.exitCode !== 0) throw new Error(`${entryPath(entry.sid)} : fermeture non notée (${out.stderr.trim()})`)
 }
@@ -157,7 +158,7 @@ export async function writeEntry($: any) {
   const last = await lastTurn($, sid)
   // Passée à une autre conversation pendant cette lecture : le battement suivant l'écrit.
   if (S.sid !== sid) return
-  const entry = entryNow(now, mod, last, await organisation($))
+  const entry = entryNow(now, mod, last)
   const text = JSON.stringify(entry)
   if (text === lastWritten.text && now - lastWritten.at < REFRESH_MS) return
   // Un autre processus vivant tient cet identifiant : son inscription reste la sienne.
@@ -176,7 +177,7 @@ export async function writeEntry($: any) {
   // La photo du battement en cours voit cette inscription telle qu'elle vient d'être écrite.
   if (snapshot) {
     const hasTranscript = snapshot.listed.find(one => one.entry.sid === S.sid)?.hasTranscript ?? false
-    snapshot.listed = [...snapshot.listed.filter(one => one.entry.sid !== S.sid), { entry: written, hasTranscript }]
+    snapshot.listed = [...snapshot.listed.filter(one => one.entry.sid !== S.sid), { entry: written, hasTranscript, owner: ownerOf(written) }]
   }
 }
 
@@ -189,6 +190,8 @@ const registry = new Map<string, { mtimeMs: number; entry?: Entry; hasTranscript
 // Une inscription du registre, avec ou sans transcript (sans : la session n'a jamais reçu de message, ou son
 // transcript a disparu ; rien à reprendre).
 export type Listed = { entry: Entry; hasTranscript: boolean }
+// owner : la connexion de son organisation ; null : aucune de cette machine.
+type Owned = Listed & { owner: Link }
 
 // Le dernier signe de vie d'une session : sa fermeture, sinon son dernier battement.
 export function seenAt(entry: Entry): number {
@@ -206,15 +209,14 @@ export function lastOfRoles<T extends { entry: Entry }>(list: T[]): Map<string, 
   return last
 }
 
-// L'organisation d'une inscription si ce n'est pas la nôtre, sinon '' : celle qui n'en dit pas est de la première, et
-// tant que la nôtre n'est pas connue, rien n'est d'ailleurs. Une machine n'a aujourd'hui qu'une connexion.
-export function otherOrg(entry: Entry, mine: string | undefined): string {
-  return entry.org && mine && entry.org !== mine ? entry.org : ''
+// Les inscriptions du registre, celles d'une organisation (aucune, sans connexion). Au passage, archive celles fermées (ou
+// perdues) depuis plus de ARCHIVE_MS, sauf la dernière session de chaque rôle.
+export async function registryEntries($: any, isFresh = false, via: Link = sessionConnection()): Promise<Listed[]> {
+  return (await allEntries($, isFresh)).filter(one => via && one.owner === via)
 }
 
-// Les inscriptions du registre, de notre organisation. Au passage, archive celles fermées (ou perdues) depuis plus de
-// ARCHIVE_MS, sauf la dernière session de chaque rôle.
-export async function registryEntries($: any, isFresh = false): Promise<Listed[]> {
+// Celles de toutes les organisations : les plafonds du poste les comptent ensemble.
+export async function allEntries($: any, isFresh = false): Promise<Owned[]> {
   if (!isFresh && S.isInBeat && snapshot && snapshot.beat === S.beat) return snapshot.listed
   const listed = await readRegistry($)
   snapshot = S.isInBeat && S.beat !== undefined ? { beat: S.beat, listed } : undefined
@@ -231,12 +233,12 @@ async function readListed($: any, path: string): Promise<Entry | undefined> {
   }
 }
 
-async function readRegistry($: any): Promise<Listed[]> {
+async function readRegistry($: any): Promise<Owned[]> {
   const dir = `${S.base}/sessions`
   if (!(await $.fs.exists(dir))) return []
   const now = await $.clock.now()
-  const current = await renamer($)
-  const listed: (Listed & { name: string })[] = []
+  const renamers = new Map<Link, Awaited<ReturnType<typeof renamer>>>()
+  const listed: (Owned & { name: string })[] = []
   const seen = new Set<string>()
   for (const one of await $.fs.list(dir)) {
     if (one.kind !== 'file' || !one.name.endsWith('.json')) continue
@@ -249,48 +251,52 @@ async function readRegistry($: any): Promise<Listed[]> {
       known = { mtimeMs: one.mtimeMs, entry, hasTranscript }
       registry.set(one.name, known)
     }
-    if (known.entry?.sid) listed.push({ entry: underCurrentRole(known.entry, current), hasTranscript: known.hasTranscript, name: one.name })
+    if (!known.entry?.sid) continue
+    const owner = ownerOf(known.entry)
+    if (owner && !renamers.has(owner)) renamers.set(owner, await renamer($, owner))
+    const current = renamers.get(owner)
+    listed.push({ entry: current ? underCurrentRole(known.entry, current) : known.entry, hasTranscript: known.hasTranscript, owner, name: one.name })
   }
   for (const name of registry.keys()) if (!seen.has(name)) registry.delete(name)
-  // La dernière session de chaque rôle reste, dans chaque organisation ; seules celles de la nôtre sont rendues.
-  const mine = await organisation($)
-  const last = new Set([...new Set(listed.map(one => otherOrg(one.entry, mine)))]
-    .flatMap(org => [...lastOfRoles(listed.filter(one => otherOrg(one.entry, mine) === org)).values()]))
-  const kept: Listed[] = []
+  // La dernière session de chaque rôle reste, dans chaque organisation, reliée à cette machine ou non.
+  const org = (one: Owned) => one.owner ?? orgOf(one.entry)
+  const last = new Set([...new Set(listed.map(org))].flatMap(one => [...lastOfRoles(listed.filter(other => org(other) === one)).values()]))
+  const kept: Owned[] = []
   for (const one of listed) {
-    const { entry } = one
+    const { entry, hasTranscript, owner } = one
     if (entry.sid !== S.sid && !isAlive(entry, now) && now - seenAt(entry) > ARCHIVE_MS && !last.has(one)) {
       // Une autre session peut l'archiver au même moment : son déplacement suffit.
       await $.fs.rename(`${dir}/${one.name}`, archivePath(entry.sid)).catch(() => undefined)
       registry.delete(one.name)
       continue
     }
-    if (!otherOrg(entry, mine)) kept.push({ entry, hasTranscript: one.hasTranscript })
+    kept.push({ entry, hasTranscript, owner })
   }
   return kept
 }
 
 // Les sessions inscrites qu'on peut reprendre : celles qui ont un transcript, et celle-ci.
-export async function entries($: any, isFresh = false): Promise<Entry[]> {
-  return (await registryEntries($, isFresh)).filter(one => one.hasTranscript || one.entry.sid === S.sid).map(one => one.entry)
+export async function entries($: any, isFresh = false, via: Link = sessionConnection()): Promise<Entry[]> {
+  return (await registryEntries($, isFresh, via)).filter(one => one.hasTranscript || one.entry.sid === S.sid).map(one => one.entry)
 }
 
 // Reprise, une fois par machine : avant que le registre garde la dernière session de chaque rôle, l'archive en a
 // pris. Celle d'un rôle plus récente que tout ce que le registre a de lui y revient. Le marqueur n'est posé
 // qu'après un passage qui n'a rien eu à reprendre : une session restée sur une version d'avant peut encore
-// en archiver une, le passage suivant la reprend. Rend le nombre de sessions reprises.
+// en archiver une, le passage suivant la reprend. Rend le nombre de sessions reprises. Pour la première organisation
+// seulement : ces archives datent d'avant qu'une machine puisse en avoir deux.
 const RESTORED = '.dernieres-reprises'
 
 export async function restoreLastOfRoles($: any): Promise<number> {
   const marker = `${archiveDir()}/${RESTORED}`
-  if (!S.base || (await $.fs.exists(marker)) || !(await $.fs.exists(archiveDir()))) return 0
-  const here = lastOfRoles(await registryEntries($))
-  const current = await renamer($), mine = await organisation($)
+  if (!S.base || !isKnown(FIRST) || (await $.fs.exists(marker)) || !(await $.fs.exists(archiveDir()))) return 0
+  const here = lastOfRoles(await registryEntries($, undefined, FIRST))
+  const current = await renamer($, FIRST)
   const archived: { entry: Entry; name: string }[] = []
   for (const one of await $.fs.list(archiveDir())) {
     if (one.kind !== 'file' || !one.name.endsWith('.json')) continue
     const entry: Entry | undefined = await readJson($, `${archiveDir()}/${one.name}`)
-    if (entry?.sid && entry.role && !otherOrg(entry, mine)) archived.push({ entry: underCurrentRole(entry, current), name: one.name })
+    if (entry?.sid && entry.role && owns(FIRST, entry)) archived.push({ entry: underCurrentRole(entry, current), name: one.name })
   }
   let moved = 0
   for (const [role, one] of lastOfRoles(archived)) {
@@ -329,8 +335,9 @@ export const SHORT = /^[\p{L}\p{N} _.@-]{1,80}$/u
 const CLOCK_SKEW_MS = 2 * 60_000
 
 // Les inscriptions d'autres machines qui ont la forme attendue, marquées de leur machine.
-export async function saneRemote($: any, found: { machine: string; entry: any }[]): Promise<Entry[]> {
-  if (!S.machine || !found.length) return []
+export async function saneRemote($: any, found: { machine: string; entry: any }[], via: Link): Promise<Entry[]> {
+  const mine = machineOf(via)
+  if (!mine || !found.length) return []
   const now = await $.clock.now()
   const here = new Set([S.sid.slice(0, 8)])
   for (const local of [`${S.base}/sessions`, `${S.base}/sessions-archive`]) {
@@ -341,7 +348,7 @@ export async function saneRemote($: any, found: { machine: string; entry: any }[
   const isText = (value: unknown) => value === undefined || (typeof value === 'string' && SHORT.test(value))
   const all: Entry[] = []
   for (const { machine, entry } of found) {
-    if (!MACHINE.test(machine) || machine === S.machine) continue
+    if (!MACHINE.test(machine) || machine === mine) continue
     if (!entry || typeof entry.sid !== 'string' || !SID.test(entry.sid) || here.has(entry.sid.slice(0, 8))) continue
     if (!isDate(entry.at) || (entry.typedAt !== undefined && !isDate(entry.typedAt))) continue
     if (!isText(entry.role) || !isText(entry.name) || (entry.closedAt !== undefined && !isDate(entry.closedAt))) continue

@@ -1,0 +1,7 @@
+{
+  "url": "https://yah.example.org/m/garden",
+  "machine": "laptop",
+  "token": "REPLACE-WITH-THIS-MACHINE-TOKEN-THERE",
+  "workspaceRoot": "/home/me/projects",
+  "organisation": "00000000-0000-4000-8000-000000000000"
+}

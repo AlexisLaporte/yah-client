@@ -1,4 +1,6 @@
 import { atom, read, update } from 'claude-code'
+import { connectionFor, isOfSession, sessionOrg } from './connexions'
+import type { Link } from './connexions'
 import { laterDay, shortDay } from './urgency'
 import { forPerson, noteAnnounced, newsLine } from './fils'
 import { S, T } from './state'
@@ -43,6 +45,13 @@ const askedContexts = atom({ plugin: 'yah', key: 'askedContexts' } as const, {} 
 
 export async function noteAskedContext($: any, id: number, context: string | undefined) {
   if (context) await update($, askedContexts, (known: Record<string, string>) => ({ ...known, [String(id)]: context }))
+}
+
+// La conversation est d'une autre organisation : le même numéro y est une autre demande. Une réponse pas encore partie
+// reste gardée : elle ne repart que vers la sienne (replayBand).
+export async function forgetBand($: any) {
+  bodies.clear()
+  await update($, askedContexts, () => ({}))
 }
 
 // Les réponses proposées d'une question, telles que le bandeau les montre : une ligne chacune.
@@ -94,7 +103,7 @@ export async function screenOf($: any): Promise<{ mine: Task[]; news: Task[]; la
   if (!S.role) return undefined
   const views = viewsOf(S.role, await threadHeaders($))
   const contexts = await read($, askedContexts)
-  const pending = await read($, pendingBand)
+  const pending = await pendingHere($)
   const now = await $.clock.now()
   const asked = (await forPerson($)).sort((a, b) => bandRank(a) - bandRank(b) || a.id - b.id)
   const band = await Promise.all(asked.map(async one => {
@@ -147,9 +156,9 @@ export const NO_ANSWER = 'pas de réponse : la personne a écarté la question. 
 // sous les yeux (upTo). Il ne naît que d'une touche de la personne et ne se perd jamais : sans réponse
 // de yah, il est gardé dans l'état de la session (jamais dans un fichier qu'une autre session pourrait
 // écrire), rejoué sous la même clé, et le bandeau le montre comme pas encore parti ; un reflet dans
-// yah/file dit sa perte si la session se ferme avant.
+// yah/file dit sa perte si la session se ferme avant. org : l'organisation de la demande (connexions.ts).
 type BandGesture = {
-  id: number; key: string; at: number; subject: string; said: string; upTo: number
+  org?: string; id: number; key: string; at: number; subject: string; said: string; upTo: number
   gesture: 'read' | 'choice' | 'close' | 'hand' | 'putoff'; until?: string; choice?: number; status?: 'faite' | 'abandonnee'; result?: string; version?: number; isFinal?: boolean
 }
 const pendingBand = atom({ plugin: 'yah', key: 'pendingBand' } as const, [] as BandGesture[], { shape: 'pending-band-1' })
@@ -159,31 +168,37 @@ const BAND_KEEP_MS = 7 * 86400000
 const BAND_REPLAY_MS = 30_000
 const replay = { at: 0, isRunning: false }
 
-function sendGesture($: any, one: BandGesture): Promise<Header | void> {
+// Ceux de l'organisation de la conversation.
+async function pendingHere($: any): Promise<BandGesture[]> {
+  return ((await read($, pendingBand)) as BandGesture[]).filter(one => isOfSession(one.org))
+}
+
+function sendGesture($: any, one: BandGesture, via: Link): Promise<Header | void> {
   const options = { channel: 'bandeau' as const, idempotencyKey: one.key }
-  if (one.gesture === 'read') return yahThreadRead($, one.id, one.upTo, 'bandeau')
-  if (one.gesture === 'putoff') return putOffThread($, one.id, one.until!, one.upTo, options)
-  if (one.gesture === 'hand') return handOverThread($, one.id, one.upTo, options)
-  if (one.gesture === 'choice') return writeThread($, one.id, { choice: one.choice, upTo: one.upTo }, options)
+  if (one.gesture === 'read') return yahThreadRead($, one.id, one.upTo, 'bandeau', via)
+  if (one.gesture === 'putoff') return putOffThread($, one.id, one.until!, one.upTo, options, via)
+  if (one.gesture === 'hand') return handOverThread($, one.id, one.upTo, options, via)
+  if (one.gesture === 'choice') return writeThread($, one.id, { choice: one.choice, upTo: one.upTo }, options, via)
   if (one.version === undefined) throw new Error(`n° ${one.id} : clôture gardée sans sa version.`)
-  return closeThread($, one.id, one.status!, one.result!, { ...options, version: one.version, upTo: one.upTo, isFinal: one.isFinal })
+  return closeThread($, one.id, one.status!, one.result!, { ...options, version: one.version, upTo: one.upTo, isFinal: one.isFinal }, via)
 }
 
 async function keepGesture($: any, one: BandGesture) {
   if ((await read($, pendingBand)).some(item => item.key === one.key)) return
   await update($, pendingBand, (list: BandGesture[]) => [...list, one])
-  await reflect($, { key: one.key, at: one.at, where: 'la session (réponse de la personne au bandeau)', subject: clip(`Réponse : ${one.subject}`, 120) })
+  await reflect($, { key: one.key, at: one.at, where: 'la session (réponse de la personne au bandeau)', subject: clip(`Réponse : ${one.subject}`, 120) }, connectionFor(one.org))
 }
 
 async function dropGesture($: any, one: BandGesture) {
   await update($, pendingBand, (list: BandGesture[]) => list.filter(item => item.key !== one.key))
-  await unreflect($, one)
+  await unreflect($, one, connectionFor(one.org))
 }
 
 // Ce qui suit un geste accepté : la réponse entre dans la session par un tour ; sa clôture n'est pas
 // annoncée une seconde fois, et le rôle l'a lue. Un « Lu » n'a pas de suite.
 async function afterGesture($: any, one: BandGesture, after: Header | void) {
-  if (one.gesture === 'read') return
+  // Passée entre-temps à la conversation d'une autre organisation : la suite n'est pas pour elle.
+  if (one.gesture === 'read' || !isOfSession(one.org)) return
   const upTo = after?.last?.id ?? one.id
   await noteAnnounced($, { [String(one.id)]: upTo })
   // Rangée : la session n'a rien à faire.
@@ -214,7 +229,7 @@ type Sent = 'sent' | 'unanswered' | 'unknown'
 async function trySend($: any, one: BandGesture): Promise<Sent> {
   let after: Header | void
   try {
-    after = await sendGesture($, one)
+    after = await sendGesture($, one, connectionFor(one.org))
   } catch (err: any) {
     if (isUnanswered(err)) {
       await keepGesture($, one)
@@ -251,6 +266,7 @@ export function isConfided(one: { isShared?: boolean; partner?: unknown; options
 // Lu (une info), répondu (un choix ou un texte libre), écarté (NO_ANSWER) ou fait (isDone, une tâche) : le
 // geste part à yah, canal bandeau, puis la réponse à la session, comme un tour.
 export async function bandAct($: any, id: number, answer: string | undefined, isDone = false, isHanded = false, putOffUntil?: string) {
+  const org = sessionOrg()
   const header = (await forPerson($)).find(one => one.id === id)
   if (!header) throw new Error(`${shortNumber(id)} n'est plus au bandeau.`)
   // Le texte montré, et le dernier message qu'il couvre : la réponse ne couvre que lui.
@@ -258,10 +274,10 @@ export async function bandAct($: any, id: number, answer: string | undefined, is
   if (!body) throw new Error(`Le texte du ${shortNumber(id)} n'est pas encore relevé : réessaie dans un instant.`)
   const refused = await elsewhere($, header, body.place)
   if (refused) throw new Error(refused)
-  if ((await read($, pendingBand)).some(one => one.id === id)) throw new Error(`Ta réponse au ${shortNumber(id)} attend encore yah : elle repart seule.`)
+  if ((await pendingHere($)).some(one => one.id === id)) throw new Error(`Ta réponse au ${shortNumber(id)} attend encore yah : elle repart seule.`)
   if (header.partner && answer === NO_ANSWER) throw new Error(`Une demande à deux ne s'écarte pas d'ici : réponds, ou « 8. ${DONE} » pour la clore.`)
   if (isDone && !(header.kind === 'demande' && isConfided(header))) throw new Error(`Le ${shortNumber(id)} n'est pas une tâche : choisis une réponse, ou écarte-la.`)
-  const base = { id, key: crypto.randomUUID(), at: await $.clock.now(), subject: oneLine(header.subject, SUBJECT_MAX), upTo: body.last }
+  const base = { org, id, key: crypto.randomUUID(), at: await $.clock.now(), subject: oneLine(header.subject, SUBJECT_MAX), upTo: body.last }
   // Le bouton choisi, par sa place parmi ceux que le bandeau montre.
   const choice = answer === undefined ? -1 : optionsOf(header).indexOf(answer)
   // « Lu » d'une demande rangée : elle se lit, comme une information ; un texte tapé y répond toujours.
@@ -292,7 +308,9 @@ export function replayBand($: any, now: number) {
   replay.at = now
   replay.isRunning = true
   void (async () => {
-    for (const one of [...(await read($, pendingBand))].sort((a, b) => a.at - b.at)) {
+    for (const one of (await pendingHere($)).sort((a, b) => a.at - b.at)) {
+      // La conversation a pu changer pendant l'envoi d'avant.
+      if (!isOfSession(one.org)) continue
       if (now - one.at > BAND_KEEP_MS) {
         await dropGesture($, one)
         await alert($, `ta réponse au n° ${one.id} (« ${clip(one.subject, 120)} ») n'a pas joint yah en 7 jours : abandonnée, jamais partie.`)

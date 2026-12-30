@@ -14,6 +14,10 @@ import { yahRemoteEntries } from './yah'
 const TWIN_CACHE_MS = 15000
 let cached = { at: 0, list: [] as Entry[] }
 
+export function forgetTwins() {
+  cached = { at: 0, list: [] }
+}
+
 export async function twinOf($: any, role: string, isFresh = false): Promise<Entry | undefined> {
   const now = await $.clock.now()
   if (isFresh || now - cached.at > TWIN_CACHE_MS) cached = { at: now, list: [...(await entries($, isFresh)), ...(await yahRemoteEntries($, isFresh))] }

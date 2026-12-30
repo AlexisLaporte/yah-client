@@ -1,4 +1,7 @@
+import { connections, isUnchosen, sessionConnection } from './connexions'
+import type { Link } from './connexions'
 import { noteAnnounced } from './fils'
+import { attach } from './rattachement'
 import { adoptGroup, takeRole } from './roles'
 import { S } from './state'
 import { GROUP, TRANSVERSE, adoptedGroups, projectRow, setAdopted, textOf } from './store'
@@ -27,10 +30,16 @@ const ROLELESS_DENIED = ['assignee', 'blocking', 'starred', 'part_of', 'why', 'r
 const CONFIRMED_SAID = 'confirmed : la personne seule confirme, quand yah lui pose la question ; ne le donne pas.'
 const REFUSED_SAID = 'La personne a refusé : rien n\'est écrit.'
 
+// Une conversation qui n'a pas choisi son organisation a les outils de la première connexion prête : les consignes d'un
+// yah à l'autre sont les mêmes, à la version près, et chaque appel la fait choisir d'abord.
+function toolsConnection(): Link {
+  return isUnchosen() ? connections()[0] ?? null : sessionConnection()
+}
+
 // Au démarrage : les outils gardés sur le poste, déclarés tout de suite, puis ceux de yah, à côté.
 export async function startTools($: any, declareTools: (tools: Tools) => Promise<void>) {
   declare = declareTools
-  const saved = await savedTools($).catch(async (err: any) => {
+  const saved = await savedTools($, toolsConnection()).catch(async (err: any) => {
     await logOnce($, `yah : outils gardés illisibles, relus chez yah (${err?.message ?? err})`)
     return undefined
   })
@@ -54,7 +63,7 @@ export async function refreshTools($: any) {
   if (isRefreshing) return
   isRefreshing = true
   try {
-    const tools = await yahTools($)
+    const tools = await yahTools($, toolsConnection())
     if (tools.version !== declared?.version) await use(tools)
   } catch (err: any) {
     if (isUnreachable(err)) await logOnce($, `yah : outils des sessions pas relus (${err?.message ?? err})`)
@@ -67,6 +76,8 @@ export async function refreshTools($: any) {
 // Un appel d'un des outils : sa réponse, ou son refus avec la raison.
 export async function toolCall($: any, tool: ToolName, params: Record<string, unknown>): Promise<{ result: string } | { deny: string }> {
   try {
+    // La liste de tâches d'une session sans rôle reste sur le poste : rien à choisir.
+    if (tool !== 'task' || S.role) await attach($)
     const local = await here($, tool, params)
     if (local !== undefined) return { result: local }
     if ('confirmed' in params) throw new Error(CONFIRMED_SAID)

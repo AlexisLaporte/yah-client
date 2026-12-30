@@ -40,8 +40,9 @@ export type Entry = {
   turnAt?: number
   // Son dernier tour a été refusé par Claude (abonnement, limite, connexion…) : quand, et la raison, dans le mot du moteur.
   refusal?: Refusal
-  // Le nom de l'organisation de sa connexion à yah ; absent : la première de la machine (registry.ts, otherOrg).
-  org?: string
+  // L'identifiant de son organisation ; '' : elle n'en a pas encore choisi ; absent : la première de la machine
+  // (connexions.ts, orgOf).
+  orgId?: string
   // Lancée en arrière-plan (claude --bg) : pas d'onglet, « claude attach » pour la voir.
   isBackground?: boolean
   // Le processus Claude Code qui la tient : une conversation peut garder son identifiant
@@ -130,7 +131,8 @@ export type TaskPriority = (typeof PRIORITIES)[number]
 // fait dans l'ordre, sa première est en cours ; later attend un geste qui la passe en now.
 export type TaskList = { next: number; tasks: Task[]; unseen?: number[]; now: number[]; later: number[] }
 // La ligne sous l'invite (status.tsx).
-export type Status = { role?: string; group?: string; groupColor?: string; teams?: string; watched?: string; warn?: string; memory?: string; local?: string; mail?: string; mod?: string }
+// organisation : son nom, sur une machine qui en a deux.
+export type Status = { organisation?: string; role?: string; group?: string; groupColor?: string; teams?: string; watched?: string; warn?: string; memory?: string; local?: string; mail?: string; mod?: string }
 
 // Les outils du mod.
 export const WRITE_TOOL = 'send'
@@ -147,6 +149,9 @@ export const S: {
   // Le nom de cette machine : celui de yah quand le client tourne, sinon son hostname.
   machine: string
   name?: string; role?: string; group?: string; dirGroup?: string; fiche: Fiche | null
+  // org : l'organisation de la conversation (connexions.ts), sous la forme d'Entry.orgId ; hasLeftOrg : ses consignes
+  // du dernier rendu sont d'une autre (rattachement.ts).
+  org?: string; hasLeftOrg?: boolean
   // roleAt : depuis quand la conversation tient ce rôle, gardé d'une reprise à l'autre ; toujours posé avec role.
   // leftGroup : le dernier groupe qu'elle a quitté, gardé de même.
   roleAt?: number; leftGroup?: string

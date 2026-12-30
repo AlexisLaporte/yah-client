@@ -1,3 +1,4 @@
+import type { Link } from './connexions'
 import { CONVERSATION, processFileOf } from './holder'
 import { profileDir, profileFor } from './open'
 import { seenAt } from './registry'
@@ -48,13 +49,13 @@ async function isTrusted($: any, cwd: string, configDir: string): Promise<boolea
 
 // Ce qui arrête cette session fermée à son démarrage ; undefined : aucun programme lancé depuis sa fermeture ne la
 // tient, il démarre encore, ou il a démarré (Claude Code écrit alors son fichier de processus).
-export async function startupOf($: any, entry: Entry, now: number): Promise<Startup | undefined> {
+export async function startupOf($: any, entry: Entry, now: number, via: Link): Promise<Startup | undefined> {
   const { lines, answers } = await launched($, now)
-  if (!answers.has(entry.sid)) answers.set(entry.sid, await findStartup($, entry, now, lines))
+  if (!answers.has(entry.sid)) answers.set(entry.sid, await findStartup($, entry, now, lines, via))
   return answers.get(entry.sid)
 }
 
-async function findStartup($: any, entry: Entry, now: number, lines: { startedAt: number; args: string }[]): Promise<Startup | undefined> {
+async function findStartup($: any, entry: Entry, now: number, lines: { startedAt: number; args: string }[], via: Link): Promise<Startup | undefined> {
   const mine = lines.filter(one => one.args.includes(entry.sid) && one.startedAt >= seenAt(entry) - 1000 && now - one.startedAt >= GRACE_MS)
   if (!mine.length || (await processFileOf($, entry.sid))) return undefined
   try {
@@ -62,7 +63,7 @@ async function findStartup($: any, entry: Entry, now: number, lines: { startedAt
     const said = mine.map(one => /CLAUDE_CONFIG_DIR=([^'"\s]+)/.exec(one.args)?.[1]).find(Boolean)
     return (await isTrusted($, entry.cwd, said ?? profileDir(await profileFor($, entry)))) ? 'screen' : 'trust'
   } catch (err: any) {
-    await logOnce($, `session arrêtée au démarrage (${entry.sid}) : ses réglages de Claude Code sont illisibles (${err?.message ?? err})`)
+    await logOnce($, `session arrêtée au démarrage (${entry.sid}) : ses réglages de Claude Code sont illisibles (${err?.message ?? err})`, via)
     return 'screen'
   }
 }

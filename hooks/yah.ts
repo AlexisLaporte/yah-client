@@ -1,5 +1,7 @@
+import { DETAIL_MAX, ORG_ID, clip, connections, followSession, isKnown, isSessionOwn, machineDir, noConnection, pathOf, preferencesPath, refreshConnections, sayWhich, sessionConnection, setOrganisation, sourceOf, stateDir } from './connexions'
+import type { Connection, Link } from './connexions'
 import { MACHINE, SHORT, SID, entries, isAlive, isWaiting, readEntry, registryEntries, saneRemote } from './registry'
-import { GROUP, TRANSVERSE, actorRows, adoptedGroups, followRenames, noteGroups, projectRow, relevePath, renamer, sourceOfReleve } from './store'
+import { GROUP, TRANSVERSE, actorRows, adoptedGroups, followRenames, noteGroups, projectRow, relevePath, renamer } from './store'
 import type { ActorRow, Feed, ProjectRow, Releve, Text } from './store'
 import { S } from './state'
 import type { Entry, Join, Place } from './state'
@@ -24,13 +26,14 @@ import { startupOf } from './startup'
 //
 // Le client ne tourne que si ~/.config/yah/client.json existe (url, machine, token, workspaceRoot,
 // et accessId avec accessSecret derrière Cloudflare Access ; mode 600, sans ACL) : sans lui, la
-// machine n'a ni rôles, ni groupes, ni fils.
+// machine n'a ni rôles, ni groupes, ni fils. Une seconde connexion, à une autre organisation, va dans
+// client-2.json (connexions.ts) : chaque fonction d'ici parle à celle qu'elle reçoit (via).
 // Illisible ou incomplet, il est dit une fois, et tout envoi échoue.
 //
 // Une seule session de la machine parle à yah : celle qui tient le bail (yah/leader.json). Chaque
 // échange se fait sous un verrou commun à la machine (yah/lock : sa session, son processus, un jeton),
 // rafraîchi entre deux appels avec le bail, et retiré seulement par qui le tient ; un cycle sous le
-// verrou dure CYCLE_MS au plus. La session qui tient le bail :
+// verrou dure CYCLE_MS au plus. La session qui tient le bail, pour chaque connexion de la machine :
 // - publie la liste des sessions de la machine (tout de suite quand elle change, au moins toutes
 //   les PUBLISH_MS : yah tient pour fermée une machine muette depuis 5 min) ;
 // - toutes les SYNC_MS (tout de suite après un geste d'une session d'ici), lit les sessions des autres
@@ -48,7 +51,6 @@ import { startupOf } from './startup'
 // TIMEOUT_MS, et reprend RETRY_MS plus tard ; les erreurs vont, une fois chacune, au journal du poste,
 // et en toast quand yah refuse l'accès ou que la panne dure OUTAGE_MS.
 
-const CONFIG_CHECK_MS = 30_000
 const TIMEOUT_MS = 5000
 const SYNC_MS = 30_000
 const PUBLISH_MS = 2 * 60_000
@@ -88,20 +90,11 @@ const MAX_TEXT = 256 * 1024
 // Une page de relève, en éléments ; yah en rend aussi 2 Mio au plus, et dit more: true s'il en reste.
 const PAGE = 100
 const ALERTS_MAX = 1024 * 1024
-// Ce qu'un toast ou le journal montre au plus de ce que dit le serveur.
-const DETAIL_MAX = 200
 // Le dossier de travail d'un groupe : la règle de yah (sous YAH_WORKSPACE_ROOT, le workspaceRoot de
 // client.json), reprise ici, et vraie aussi du chemin réel (pas de lien vers le dossier personnel).
 const WORK_SEGMENT = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$/
 // Cloudflare refuse les agents génériques (erreur 1010).
 const USER_AGENT = 'yah-client'
-// accessId et accessSecret : le jeton de service de Cloudflare Access, les deux ou aucun.
-const REQUIRED = ['url', 'machine', 'token', 'workspaceRoot'] as const
-const ACCESS = ['accessId', 'accessSecret'] as const
-const FIELDS = [...REQUIRED, ...ACCESS] as const
-const URL_FORM = /^(https:\/\/[A-Za-z0-9.-]+|http:\/\/(localhost|127\.0\.0\.1))(:[0-9]{1,5})?(\/[A-Za-z0-9._~\/-]*)?$/
-
-type Config = { url: string; machine: string; token: string; workspaceRoot: string; access?: { id: string; secret: string } }
 export type Reply = { status: number; body: any }
 // Le verrou que tient cette session : son jeton, sa version ($.fs), la fin permise du cycle.
 export type Held = { token: string; version: number; deadline: number; keptAt: number; isLeader: boolean }
@@ -150,27 +143,10 @@ const Y = {
   // La version du mod que cette session a chargée (plugin.json, lu une fois par chargement) : le bail
   // va à la session qui a la plus récente.
   code: undefined as string | undefined,
-  config: null as Config | null,
-  isPresent: false,
-  configAt: 0,
-  configSeen: '',
-  told: '',
-  // Le nom de la machine (hostname) tant que celui de yah le remplace dans S.machine.
-  hostname: undefined as string | undefined,
   alertsSeen: -1,
   isCycling: false,
-  retryAt: 0,
-  pulledAt: 0,
-  preferencesAt: 0,
-  published: { sig: '', at: 0 },
-  trouble: '',
-  troubleSince: 0,
-  isOutageTold: false,
-  isRefusalTold: false,
   // Ce qui n'est dit qu'une fois par session : un nom hors forme, l'erreur d'un document.
   said: new Set<string>(),
-  // Ce yah sert les ouvertures demandées, et connaît donc startup : un plus ancien refuserait toute la liste.
-  hasOpenings: false,
   // Tâches des rôles : la prochaine poussée permise (après un 409, yah injoignable), et le rôle dont la
   // session a déjà relu la liste dans yah (refait après un rechargement du mod).
   tasksRetryAt: 0,
@@ -180,37 +156,38 @@ const Y = {
   moved: 0,
 }
 
-function configPath() {
-  return `${S.home}/.config/yah/client.json`
+// La configuration de la connexion ; undefined : coupée, ou la conversation n'en a pas.
+function configOf(via: Link = sessionConnection()) {
+  return via?.config ?? undefined
 }
 
-function dir() {
-  return `${S.base}/yah`
-}
-
-// Les fichiers d'état ne valent que pour un serveur et une machine.
-function source() {
-  return `${Y.config!.url}|${Y.config!.machine}`
+// Ce que dit un serveur ne vaut que pour lui et cette machine (sourceOf).
+function source(via: Link = sessionConnection()): string {
+  const said = via && sourceOf(via)
+  if (!said) throw new Error(`pas de client yah : ${yahRefusal(via) || 'coupé'}`)
+  return said
 }
 
 // Le client, lu à la demande (avant un envoi) : absent, prêt, ou présent mais refusé (yahRefusal dit
 // pourquoi). Absent ou refusé, rien ne part : tout le courrier passe par yah.
-export async function yahState($: any): Promise<YahState> {
+export async function yahState($: any, given?: Link): Promise<YahState> {
   if (S.isOneShot || !S.base) return 'absent'
-  await refreshConfig($, await $.clock.now(), true)
-  return Y.config ? 'ready' : Y.isPresent ? 'refused' : 'absent'
+  await refreshConnections($, await $.clock.now(), true)
+  // Celle de la conversation, une fois les fichiers relus : ils ont pu la rendre prête.
+  const via = given === undefined ? sessionConnection() : given
+  return via?.config ? 'ready' : !via || via.isPresent ? 'refused' : 'absent'
 }
 
-export function yahRefusal() {
-  return Y.told
+export function yahRefusal(via: Link): string {
+  return via ? via.told : noConnection()
 }
 
 // À chaque battement : le client, les alertes, le bail et ce qui est dû.
 // Rend vrai quand cette session tient le bail de la machine.
 export async function yahBeat($: any, now: number): Promise<boolean> {
   if (S.isOneShot || !S.base || !S.sid) return false
-  await refreshConfig($, now, false)
-  if (!Y.config) return false
+  await refreshConnections($, now, false)
+  if (!connections().length) return false
   await showAlerts($)
   if (!(await holdsLease($, now))) return false
   await leaderCycle($, now)
@@ -218,8 +195,8 @@ export async function yahBeat($: any, now: number): Promise<boolean> {
 }
 
 // Le nom de la machine dans yah ; undefined, client coupé.
-export function yahMachine(): string | undefined {
-  return Y.config?.machine
+export function yahMachine(via: Link): string | undefined {
+  return configOf(via)?.machine
 }
 
 // Cette session tient-elle le bail, d'après le fichier (sans le prendre ni le renouveler) ?
@@ -227,90 +204,9 @@ export async function isLeaseHolder($: any): Promise<boolean> {
   return (await readJson($, leasePath()))?.sid === S.sid
 }
 
-// ---------- Configuration ----------
-
-async function refreshConfig($: any, now: number, isForced: boolean) {
-  if (!isForced && Y.configAt && now - Y.configAt < CONFIG_CHECK_MS) return
-  Y.configAt = now
-  const path = configPath()
-  let stat: any
-  try {
-    stat = await $.fs.stat(path)
-  } catch (err: any) {
-    if (/ENOENT$/.test(String(err?.message ?? err))) {
-      Y.isPresent = false
-      useConfig(null)
-      Y.configSeen = ''
-      Y.told = ''
-      return
-    }
-    Y.isPresent = true
-    return refuseConfig($, `${path} illisible (${clip(err?.message ?? err, DETAIL_MAX)}) : le client yah reste coupé.`)
-  }
-  Y.isPresent = true
-  const seen = `${stat.mtimeMs}:${stat.size}`
-  if (seen === Y.configSeen && Y.config) return
-  try {
-    const config = await readConfig($, path)
-    Y.configSeen = seen
-    Y.told = ''
-    useConfig(config)
-  } catch (err: any) {
-    await refuseConfig($, `${path} ${err?.message ?? err} : le client yah reste coupé.`)
-  }
-}
-
-// Une configuration refusée est dite une fois (relue toutes les CONFIG_CHECK_MS : un chmod la répare).
-async function refuseConfig($: any, text: string) {
-  useConfig(null)
-  Y.configSeen = ''
-  if (text === Y.told) return
-  Y.told = text
-  await logLine($, `yah : ${text}`)
-  $.ui.toast(`yah : ${clip(text, 400)}`)
-}
-
-async function readConfig($: any, path: string): Promise<Config> {
-  // Le mode, et « + » quand une ACL l'ouvre peut-être à d'autres (« . » : un contexte SELinux).
-  const listed = await exec($, ['ls', '-lLn', path])
-  const mode = String(listed.stdout).split(/\s+/)[0] ?? ''
-  if (listed.exitCode !== 0 || !/^-[r-][w-][x-]------[.+]?$/.test(mode)) {
-    throw new Error(`doit être lisible de son seul propriétaire (mode ${mode || 'illisible'} ; chmod 600 ${path})`)
-  }
-  if (mode.endsWith('+')) throw new Error(`porte une ACL, qui l'ouvre peut-être à d'autres (mode ${mode} ; setfacl -b ${path})`)
-  let raw: any
-  try {
-    raw = JSON.parse(await $.fs.read(path))
-  } catch {
-    throw new Error('n\'est pas du JSON lisible')
-  }
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('doit être un objet JSON')
-  const unknown = Object.keys(raw).filter(one => !(FIELDS as readonly string[]).includes(one))
-  if (unknown.length) throw new Error(`a des champs inconnus : ${clip(unknown.join(', '), DETAIL_MAX)} (attendus : ${FIELDS.join(', ')})`)
-  const missing = REQUIRED.filter(one => typeof raw[one] !== 'string' || !raw[one])
-  if (missing.length) throw new Error(`est incomplet : il manque ${missing.join(', ')}`)
-  const access = ACCESS.filter(one => raw[one] !== undefined)
-  if (access.length === 1) throw new Error(`accessId et accessSecret vont ensemble : il manque ${ACCESS.find(one => !access.includes(one))} (sans Cloudflare Access, retirer les deux)`)
-  const empty = access.filter(one => typeof raw[one] !== 'string' || !raw[one])
-  if (empty.length) throw new Error(`${empty.join(', ')} : un texte non vide attendu`)
-  // Des valeurs d'en-tête HTTP : ASCII visible, sans espace.
-  const bad = ['url', 'machine', 'token', ...access].filter(one => !/^[\x21-\x7e]+$/.test(raw[one]))
-  if (bad.length) throw new Error(`a des valeurs hors de l'ASCII visible : ${bad.join(', ')}`)
-  if (!URL_FORM.test(raw.url)) throw new Error(`url : https://<hôte>[/chemin] attendu (http seulement vers localhost), pas ${clip(JSON.stringify(raw.url), 100)}`)
-  if (!MACHINE.test(raw.machine)) throw new Error(`machine : un nom comme « laptop » ou « server-1 », pas ${clip(JSON.stringify(raw.machine), 100)}`)
-  const root = raw.workspaceRoot.replace(/\/+$/, '')
-  if (!root.startsWith('/') || root.split('/').includes('..') || /[\x00-\x1f\x7f]/.test(root)) {
-    throw new Error(`workspaceRoot : le dossier absolu où vivent les projets, le même que YAH_WORKSPACE_ROOT du serveur, autre que la racine, pas ${clip(JSON.stringify(raw.workspaceRoot), 100)}`)
-  }
-  return {
-    url: raw.url.replace(/\/+$/, ''), machine: raw.machine, token: raw.token, workspaceRoot: root,
-    ...(access.length ? { access: { id: raw.accessId, secret: raw.accessSecret } } : {}),
-  }
-}
-
-// Le dossier des projets de client.json ; undefined, client coupé.
-export function workspaceRoot(): string | undefined {
-  return Y.config?.workspaceRoot
+// Le dossier des projets, dans la configuration de la connexion ; undefined, client coupé.
+export function workspaceRoot(via: Link = sessionConnection()): string | undefined {
+  return configOf(via)?.workspaceRoot
 }
 
 // Un dossier de travail sous le dossier des projets : un à six niveaux, sans dossier caché ni « .. ».
@@ -320,20 +216,6 @@ export function isWorkDir(path: string, root: string) {
   return segments.length <= 6 && segments.every(one => WORK_SEGMENT.test(one))
 }
 
-// Le client actif, la machine porte le nom que yah lui connaît : « rôle@server-1 » désigne la même
-// machine des deux côtés, et les lettres d'ici disent ce nom.
-function useConfig(config: Config | null) {
-  if (config) {
-    Y.hostname ??= S.machine
-    S.machine = config.machine
-  } else if (Y.hostname !== undefined) {
-    S.machine = Y.hostname
-    Y.hostname = undefined
-  }
-  Y.config = config
-  sourceOfReleve(config ? source() : undefined)
-}
-
 // ---------- Journal et alertes ----------
 
 export async function logLine($: any, text: string) {
@@ -341,71 +223,69 @@ export async function logLine($: any, text: string) {
   await exec($, ['sh', '-c', 'printf "%s\\n" "$1" >> "$2"', 'sh', line, `${S.base}/errors.log`])
 }
 
-export async function logOnce($: any, text: string) {
-  if (Y.said.has(text)) return
-  Y.said.add(text)
-  await logLine($, text)
+export async function logOnce($: any, text: string, via: Link = sessionConnection()) {
+  if (isNewlySaid(`${sayWhich(via)}${text}`)) await logLine($, `${sayWhich(via)}${text}`)
 }
 
-export async function alertOnce($: any, text: string) {
-  if (Y.said.has(text)) return
-  Y.said.add(text)
-  await alert($, text)
+export async function alertOnce($: any, text: string, via: Link = sessionConnection()) {
+  if (isNewlySaid(`${sayWhich(via)}${text}`)) await alert($, text, via)
 }
 
-// Un texte d'ailleurs (ce que dit un serveur, une erreur) pour une ligne de journal ou un toast :
-// sans caractère de contrôle ni de format, max caractères au plus.
-function clip(text: unknown, max: number) {
-  const flat = [...String(text).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ').replace(/\s+/g, ' ').trim()]
-  return flat.length > max ? `${flat.slice(0, max - 1).join('')}…` : flat.join('')
+function isNewlySaid(text: string): boolean {
+  if (Y.said.has(text)) return false
+  Y.said.add(text)
+  return true
 }
 
 // Les erreurs d'un cycle : au journal une fois (jusqu'à d'autres, ou au retour) ; en toast quand yah
 // refuse l'accès, ou que la panne dure OUTAGE_MS ; reprise RETRY_MS plus tard.
-async function trouble($: any, failures: unknown[], now: number) {
-  Y.retryAt = now + RETRY_MS
-  Y.troubleSince ||= now
+async function trouble($: any, via: Connection, failures: unknown[], now: number) {
+  const { cycle } = via
+  cycle.retryAt = now + RETRY_MS
+  cycle.troubleSince ||= now
   const messages = [...new Set(failures.map((err: any) => String(err?.message ?? err)))]
-  const text = `yah : ${messages.join(' ; ')}`
-  if (text !== Y.trouble) {
-    Y.trouble = text
+  const text = `yah : ${sayWhich(via)}${messages.join(' ; ')}`
+  if (text !== cycle.trouble) {
+    cycle.trouble = text
     await logLine($, text)
   }
   const refused = failures.find(err => err instanceof Refused) as Refused | undefined
-  if (refused && !Y.isRefusalTold) {
-    Y.isRefusalTold = true
-    await alert($, `accès refusé (${refused.message}) : le jeton ou l'accès Cloudflare de ${configPath()} est-il le bon ? Rien ne passe par yah d'ici là.`)
+  if (refused && !cycle.isRefusalTold) {
+    cycle.isRefusalTold = true
+    await alert($, `accès refusé (${refused.message}) : le jeton ou l'accès Cloudflare de ${pathOf(via)} est-il le bon ? Rien ne passe par yah d'ici là.`, via)
   }
-  if (!Y.isOutageTold && now - Y.troubleSince >= OUTAGE_MS) {
-    Y.isOutageTold = true
-    await alert($, `en panne depuis ${Math.round((now - Y.troubleSince) / 60_000)} min (${messages[0]}) ; courrier et textes attendent son retour.`)
+  if (!cycle.isOutageTold && now - cycle.troubleSince >= OUTAGE_MS) {
+    cycle.isOutageTold = true
+    await alert($, `en panne depuis ${Math.round((now - cycle.troubleSince) / 60_000)} min (${messages[0]}) ; courrier et textes attendent son retour.`, via)
   }
 }
 
-async function recovered($: any) {
-  if (!Y.trouble) return
-  const isTold = Y.isOutageTold || Y.isRefusalTold
-  Y.trouble = ''
-  Y.troubleSince = 0
-  Y.isOutageTold = false
-  Y.isRefusalTold = false
-  if (isTold) await alert($, 'rétabli')
-  else await logLine($, 'yah : rétabli')
+async function recovered($: any, via: Connection) {
+  const { cycle } = via
+  if (!cycle.trouble) return
+  const isTold = cycle.isOutageTold || cycle.isRefusalTold
+  cycle.trouble = ''
+  cycle.troubleSince = 0
+  cycle.isOutageTold = false
+  cycle.isRefusalTold = false
+  if (isTold) await alert($, 'rétabli', via)
+  else await logLine($, `yah : ${sayWhich(via)}rétabli`)
 }
 
 function alertsPath() {
-  return `${dir()}/alerts.jsonl`
+  return `${machineDir()}/alerts.jsonl`
 }
 
 // Ce que la personne doit savoir (un conflit, un refus) : au journal, et en toast dans chaque
 // session de la machine, celle qu'elle a sous les yeux comprise (showAlerts). Au-delà de
 // ALERTS_MAX, le fichier passe en alerts.jsonl.1 (l'ancien est remplacé).
-export async function alert($: any, text: string) {
-  await logLine($, `yah : ${text}`)
+export async function alert($: any, text: string, via: Link = sessionConnection()) {
+  const said = `${sayWhich(via)}${text}`
+  await logLine($, `yah : ${said}`)
   const size: number = (await $.fs.stat(alertsPath()).catch(() => undefined))?.size ?? 0
   if (size > ALERTS_MAX) await exec($, ['mv', '-f', alertsPath(), `${alertsPath()}.1`])
-  const line = JSON.stringify({ t: await $.clock.now(), text })
-  await exec($, ['sh', '-c', 'mkdir -p "$3" && printf "%s\\n" "$1" >> "$2"', 'sh', line, alertsPath(), dir()])
+  const line = JSON.stringify({ t: await $.clock.now(), text: said })
+  await exec($, ['sh', '-c', 'mkdir -p "$3" && printf "%s\\n" "$1" >> "$2"', 'sh', line, alertsPath(), machineDir()])
 }
 
 // Les alertes arrivées depuis le dernier battement ; au démarrage, seules les suivantes ; un
@@ -462,8 +342,8 @@ export function detailOf(reply: Reply, text = '') {
 // isSigned : false pour ne pas déclarer le rôle de la session (elle relaie, elle n'est pas l'autrice) ;
 // signAs : le rôle que la session prend en écrivant sa propre fiche neuve.
 // held : sous le verrou, le cycle reste borné, et le verrou et le bail frais (keep).
-export async function call($: any, method: string, path: string, options: CallOptions = {}): Promise<Reply> {
-  const config = Y.config
+export async function call($: any, method: string, path: string, options: CallOptions = {}, via: Link = sessionConnection()): Promise<Reply> {
+  const config = configOf(via)
   if (!config) throw new Unreachable('client yah coupé', false)
   if (options.held) await keep($, options.held)
   const headers: Record<string, string> = {
@@ -475,7 +355,9 @@ export async function call($: any, method: string, path: string, options: CallOp
   }
   if (options.body !== undefined) headers['Content-Type'] = 'application/json'
   // isSession : une lecture faite au nom de la session (GET /threads?ids : yah dit ce qu'elle peut voir).
-  if (options.isWrite || options.isSession) {
+  // Pour une autre organisation que la sienne, la session du bail parle au nom de la machine : ni son rôle ni son
+  // identifiant n'y sont connus.
+  if ((options.isWrite || options.isSession) && isSessionOwn(via)) {
     headers['Yah-Session'] = S.sid
     // Le bandeau parle pour la personne seule ; à l'invite, la personne parle au rôle de la session, que yah lit.
     const role = options.channel === 'bandeau' || options.isSigned === false ? undefined
@@ -516,11 +398,11 @@ export async function call($: any, method: string, path: string, options: CallOp
 // ---------- Bail et verrou ----------
 
 function leasePath() {
-  return `${dir()}/leader.json`
+  return `${machineDir()}/leader.json`
 }
 
 function lockPath() {
-  return `${dir()}/lock`
+  return `${machineDir()}/lock`
 }
 
 async function writeLease($: any, now: number) {
@@ -609,49 +491,86 @@ async function keep($: any, held: Held) {
   if (held.isLeader) await writeLease($, now)
 }
 
-// Ce qui est dû, sous le verrou, à côté du battement : chaque étape pour elle-même.
+// Ce qui est dû à une connexion ; undefined : rien.
+type Due = { via: Connection; snapshot?: Snapshot; isPull: boolean }
+
+async function dueOf($: any, via: Connection, now: number): Promise<Due | undefined> {
+  const { cycle } = via
+  if (now < cycle.retryAt) return undefined
+  // Son organisation pas encore connue sur une machine qui en a deux : rien ne se publie.
+  const snapshot = isKnown(via) ? await snapshotOf($, now, via) : undefined
+  const isPublish = !!snapshot && now - cycle.published.at >= (snapshot.sig !== cycle.published.sig ? PUBLISH_GAP_MS : PUBLISH_MS)
+  const isSoon = await $.fs.exists(soonPath(via))
+  if (isSoon) await $.fs.remove(soonPath(via))
+  const isPull = isSoon || now - cycle.pulledAt >= SYNC_MS
+  return isPublish || isPull ? { via, snapshot: isPublish ? snapshot : undefined, isPull } : undefined
+}
+
+// Ce qui est dû, sous le verrou, à côté du battement : chaque connexion pour elle-même, la moins récemment relevée
+// d'abord, pour qu'aucune n'use toujours le temps du cycle avant l'autre.
 async function leaderCycle($: any, now: number) {
-  if (Y.isCycling || now < Y.retryAt) return
-  const snapshot = await snapshotOf($, now)
-  const isChanged = snapshot.sig !== Y.published.sig
-  const isPublish = now - Y.published.at >= (isChanged ? PUBLISH_GAP_MS : PUBLISH_MS)
-  const isSoon = await $.fs.exists(soonPath())
-  if (isSoon) await $.fs.remove(soonPath())
-  const isPull = isSoon || now - Y.pulledAt >= SYNC_MS
-  if (!isPublish && !isPull) return
+  if (Y.isCycling) return
+  const due: Due[] = []
+  for (const one of connections().sort((a, b) => a.cycle.pulledAt - b.cycle.pulledAt)) {
+    const found = await dueOf($, one, now)
+    if (found) due.push(found)
+  }
+  if (!due.length) return
   Y.isCycling = true
+  // Ce que chaque connexion a eu comme erreurs ; celle que le cycle n'a pas atteinte n'y est pas.
+  const met = new Map<Due, unknown[]>()
   void withLock($, async held => {
     // Sous le verrou, le bail doit être encore le sien : une autre session a pu le prendre.
-    if ((await readJson($, leasePath()))?.sid !== S.sid) return []
-    const steps: [boolean, () => Promise<void>][] = [
-      [isPublish, () => publish($, snapshot, held, now)],
-      [isPull, () => pullSessions($, held, now)],
-      [isPull, () => pullOpenings($, held)],
-      [isPull, () => sweepQueue($, now)],
-      [isPull, () => pullDelivery($, held, now)],
-      [isPull, () => pullThreads($, held, now)],
-      [isPull, () => pullReleve($, held, now)],
-      [isPull, () => pullReservations($, held)],
-      [isPull && now - Y.preferencesAt >= PREFERENCES_MS, () => pullPreferences($, held, now)],
-    ]
-    const failures: unknown[] = []
-    for (const [isDue, step] of steps) {
-      if (!isDue) continue
-      try {
-        await step()
-      } catch (err) {
-        failures.push(err)
-        // Plus de réseau, l'accès refusé ou le cycle arrêté : les étapes suivantes échoueraient pareil.
-        if (err instanceof Stop || (err instanceof Unreachable && (err.isNoAnswer || err instanceof Refused))) break
-      }
+    const isMine = (await readJson($, leasePath()))?.sid === S.sid
+    for (const one of due) {
+      const failures = isMine ? await exchange($, one, held, now) : []
+      met.set(one, failures)
+      if (failures.some(err => err instanceof Stop)) break
     }
-    if (isPull) Y.pulledAt = now
-    return failures
   }, true)
-    .then(failures => (failures === undefined ? undefined : failures.length ? trouble($, failures, now) : recovered($)))
-    .catch((err: any) => trouble($, [err], now))
+    .catch((err: any) => { for (const one of due) met.set(one, [err]) })
+    .then(async () => {
+      for (const [one, failures] of met) await (failures.length ? trouble($, one.via, failures, now) : recovered($, one.via))
+    })
     .catch((err: any) => $.ui.toast(`yah : journal d'erreurs inaccessible (${clip(err?.message ?? err, DETAIL_MAX)})`))
     .finally(() => { Y.isCycling = false })
+}
+
+// L'échange avec une connexion : chaque étape pour elle-même. Rend les erreurs.
+async function exchange($: any, { via, snapshot, isPull }: Due, held: Held, now: number): Promise<unknown[]> {
+  const { cycle } = via
+  const isAsking = isPull && now - cycle.preferencesAt >= PREFERENCES_MS
+  const steps: [boolean, () => Promise<void>][] = isKnown(via) ? [
+    [!!snapshot, () => publish($, via, snapshot!, held, now)],
+    [isPull, () => pullSessions($, held, now, via)],
+    [isPull, () => pullOpenings($, via, held)],
+    [isPull, () => sweepQueue($, now, via)],
+    [isPull, () => pullDelivery($, held, now, via)],
+    [isPull, () => pullThreads($, held, now, via)],
+    [isPull, () => pullReleve($, held, now, via)],
+    [isPull, () => pullReservations($, held, via)],
+    [isAsking, () => pullPreferences($, via, held, now)],
+  ] : [
+    // Le serveur dit d'abord quelle organisation il est ; la première garde aussi ses textes et ses fils à jour, pour
+    // ses conversations ouvertes.
+    [isPull, () => pullPreferences($, via, held, now)],
+    [isPull && via.isFirst, () => pullDelivery($, held, now, via)],
+    [isPull && via.isFirst, () => pullThreads($, held, now, via)],
+    [isPull && via.isFirst, () => pullReleve($, held, now, via)],
+  ]
+  const failures: unknown[] = []
+  for (const [isDue, step] of steps) {
+    if (!isDue) continue
+    try {
+      await step()
+    } catch (err) {
+      failures.push(err)
+      // Plus de réseau, l'accès refusé ou le cycle arrêté : les étapes suivantes échoueraient pareil.
+      if (err instanceof Stop || (err instanceof Unreachable && (err.isNoAnswer || err instanceof Refused))) break
+    }
+  }
+  if (isPull) cycle.pulledAt = now
+  return failures
 }
 
 // ---------- Sessions ----------
@@ -727,12 +646,14 @@ async function cwdOf($: any, entry: Entry, isOpen: boolean): Promise<string | un
 // avant son premier message ; la dernière fermée d'un rôle, même sans transcript, avec resumable: false ; les
 // autres fermées, seulement avec leur transcript. Ses lettres et ses demandes, yah les tire des fils.
 // sig : ce qui la change, hors du battement des sessions ouvertes, qui bouge sans cesse.
-export async function snapshotOf($: any, now: number) {
+type Snapshot = { mod: string; sessions: unknown[]; sig: string }
+
+export async function snapshotOf($: any, now: number, via: Link = sessionConnection()): Promise<Snapshot> {
   const order = (a: { session: { closedAt: number | null; at: number } }, b: typeof a) =>
     (Number(a.session.closedAt !== null) - Number(b.session.closedAt !== null)) || b.session.at - a.session.at
-  const sorted = (await registryEntries($))
+  const sorted = (await registryEntries($, undefined, via))
     .filter(({ entry }) => typeof entry.sid === 'string' && SID.test(entry.sid) && time(entry.at) !== null)
-    .map(({ entry, hasTranscript }) => ({ entry, hasTranscript, session: sessionOf(entry, now, Y.config!.machine) }))
+    .map(({ entry, hasTranscript }) => ({ entry, hasTranscript, session: sessionOf(entry, now, configOf(via)!.machine) }))
     .sort(order)
   const lastClosed = new Map<string, (typeof sorted)[number]>()
   for (const one of sorted) {
@@ -747,7 +668,7 @@ export async function snapshotOf($: any, now: number) {
   const sessions = []
   for (const { entry, hasTranscript, session } of listed) {
     const cwd = await cwdOf($, entry, session.closedAt === null)
-    const startup = Y.hasOpenings && session.closedAt !== null ? await startupOf($, entry, now) : undefined
+    const startup = via!.cycle.hasOpenings && session.closedAt !== null ? await startupOf($, entry, now, via) : undefined
     sessions.push({ ...session, ...(cwd ? { cwd } : {}), ...(startup ? { startup } : {}), ...(session.closedAt !== null && !hasTranscript ? { resumable: false } : {}) })
   }
   // La version tirée sur la machine : celle de son disque.
@@ -756,20 +677,20 @@ export async function snapshotOf($: any, now: number) {
   return { mod, sessions, sig }
 }
 
-async function publish($: any, snapshot: { mod: string; sessions: unknown[]; sig: string }, held: Held, now: number) {
-  const reply = await call($, 'PUT', `/machines/${Y.config!.machine}/sessions`, { body: { mod: snapshot.mod, sessions: snapshot.sessions }, isWrite: true, held })
+async function publish($: any, via: Connection, snapshot: Snapshot, held: Held, now: number) {
+  const reply = await call($, 'PUT', `/machines/${configOf(via)!.machine}/sessions`, { body: { mod: snapshot.mod, sessions: snapshot.sessions }, isWrite: true, held }, via)
   if (reply.status !== 200) throw new Error(`publication des sessions refusée (${reply.status}) : ${detailOf(reply)}`)
-  Y.published = { sig: snapshot.sig, at: now }
+  via.cycle.published = { sig: snapshot.sig, at: now }
 }
 
-function sessionsPath() {
-  return `${dir()}/sessions.json`
+function sessionsPath(via: Link = sessionConnection()) {
+  return `${stateDir(via)}/sessions.json`
 }
 
 // La plus haute version du mod tirée sur une autre machine, selon la relève ; undefined si aucune ne
 // la publie (yah absent, ou des mods d'avant la 0.69.0).
 export async function publishedMod($: any): Promise<{ version: string; machine: string } | undefined> {
-  if (!Y.config) return undefined
+  if (!configOf()) return undefined
   const cache = await readJson($, sessionsPath())
   if (cache?.source !== source() || !Array.isArray(cache.machines)) return undefined
   let best: { version: string; machine: string } | undefined
@@ -781,18 +702,18 @@ export async function publishedMod($: any): Promise<{ version: string; machine: 
 }
 
 // Les sessions des autres machines, gardées dans yah/sessions.json pour toutes les sessions d'ici.
-async function pullSessions($: any, held: Held, now: number) {
-  const cached = await readJson($, sessionsPath())
-  const cache = cached?.source === source() ? cached : undefined
+async function pullSessions($: any, held: Held, now: number, via: Link) {
+  const cached = await readJson($, sessionsPath(via))
+  const cache = cached?.source === source(via) ? cached : undefined
   const isFull = !cache || !Number.isSafeInteger(cache.seq) || now - (cache.fullAt ?? 0) >= FULL_MS
-  const reply = await call($, 'GET', `/sessions?since=${isFull ? 0 : cache.seq}`, { held })
+  const reply = await call($, 'GET', `/sessions?since=${isFull ? 0 : cache.seq}`, { held }, via)
   if (reply.status === 304) return
   const { seq, machines, departures } = reply.body ?? {}
   if (reply.status !== 200 || !Number.isSafeInteger(seq) || !Array.isArray(machines)) {
     throw new Error(`GET /sessions : réponse inattendue (${reply.status}) : ${detailOf(reply)}`)
   }
-  const others = machines.filter((one: any) => one?.machine !== Y.config!.machine)
-  await writeAtomic($, sessionsPath(), JSON.stringify({ source: source(), seq, fullAt: isFull ? now : cache.fullAt, machines: others, departures }))
+  const others = machines.filter((one: any) => one?.machine !== configOf(via)!.machine)
+  await writeAtomic($, sessionsPath(via), JSON.stringify({ source: source(via), seq, fullAt: isFull ? now : cache.fullAt, machines: others, departures }))
 }
 
 // ---------- Ouvertures demandées ----------
@@ -802,52 +723,52 @@ async function pullSessions($: any, held: Held, now: number) {
 
 export type AskedOpening = { id: number; role: string }
 
-function openingsPath() {
-  return `${dir()}/ouvertures-demandees.json`
+function openingsPath(via: Link) {
+  return `${stateDir(via)}/ouvertures-demandees.json`
 }
 
-async function pullOpenings($: any, held: Held) {
-  const reply = await call($, 'GET', `/machines/${Y.config!.machine}/openings`, { held })
+async function pullOpenings($: any, via: Connection, held: Held) {
+  const reply = await call($, 'GET', `/machines/${configOf(via)!.machine}/openings`, { held }, via)
   // Un yah d'avant cette route : rien à ouvrir.
-  Y.hasOpenings = reply.status === 200
+  via.cycle.hasOpenings = reply.status === 200
   const list = reply.status === 404 ? [] : reply.body?.openings
   const isSane = Array.isArray(list) && list.every((one: any) => Number.isSafeInteger(one?.id) && typeof one.role === 'string' && SHORT.test(one.role))
   if (![200, 404].includes(reply.status) || !isSane) throw new Error(`GET /openings : réponse inattendue (${reply.status}) : ${detailOf(reply)}`)
-  const known = await askedOpenings($)
-  if (list.length || known.length) await writeOpenings($, list.map(({ id, role }: AskedOpening) => ({ id, role })))
+  const known = await askedOpenings($, via)
+  if (list.length || known.length) await writeOpenings($, list.map(({ id, role }: AskedOpening) => ({ id, role })), via)
 }
 
-async function writeOpenings($: any, openings: AskedOpening[]) {
-  await writeAtomic($, openingsPath(), JSON.stringify({ source: source(), openings }))
+async function writeOpenings($: any, openings: AskedOpening[], via: Link) {
+  await writeAtomic($, openingsPath(via), JSON.stringify({ source: source(via), openings }))
 }
 
-export async function askedOpenings($: any): Promise<AskedOpening[]> {
-  if (!Y.config || !(await $.fs.exists(openingsPath()))) return []
-  const cache = await readJson($, openingsPath())
-  return cache?.source === source() && Array.isArray(cache.openings) ? cache.openings : []
+export async function askedOpenings($: any, via: Link): Promise<AskedOpening[]> {
+  if (!configOf(via) || !(await $.fs.exists(openingsPath(via)))) return []
+  const cache = await readJson($, openingsPath(via))
+  return cache?.source === source(via) && Array.isArray(cache.openings) ? cache.openings : []
 }
 
 // Avant d'ouvrir : vrai, elle est à cette session, une seule fois ; faux, trop tard ou déjà prise. Sans réponse de
 // yah, l'erreur remonte : rien ne s'ouvre.
-export async function takeOpening($: any, one: AskedOpening): Promise<boolean> {
-  const reply = await call($, 'POST', `/machines/${Y.config!.machine}/openings/${one.id}/take`)
+export async function takeOpening($: any, one: AskedOpening, via: Link): Promise<boolean> {
+  const reply = await call($, 'POST', `/machines/${configOf(via)!.machine}/openings/${one.id}/take`, undefined, via)
   if (reply.status !== 200 && reply.status !== 410) throw new Error(`ouverture n° ${one.id} non prise (${reply.status}) : ${detailOf(reply)}`)
-  await writeOpenings($, (await askedOpenings($)).filter(other => other.id !== one.id))
+  await writeOpenings($, (await askedOpenings($, via)).filter(other => other.id !== one.id), via)
   return reply.status === 200
 }
 
 // Prise, et rien ne s'est ouvert : dit une fois, par un code.
-export async function refuseOpening($: any, one: AskedOpening, code: string) {
-  const reply = await call($, 'POST', `/machines/${Y.config!.machine}/openings/${one.id}/refuse`, { body: { code } })
+export async function refuseOpening($: any, one: AskedOpening, code: string, via: Link) {
+  const reply = await call($, 'POST', `/machines/${configOf(via)!.machine}/openings/${one.id}/refuse`, { body: { code } }, via)
   if (reply.status !== 204) throw new Error(`refus de l'ouverture n° ${one.id} non reçu (${reply.status}) : ${detailOf(reply)}`)
 }
 
 // Les départs que yah a constatés, toutes machines confondues (departs.ts), crus dans leur forme seulement ;
 // aucun d'un yah qui ne les rend pas.
-export async function yahDepartures($: any): Promise<{ role: string; at: number; sid: string; machine: string }[]> {
-  if (!Y.config) return []
-  const cache = await readJson($, sessionsPath())
-  if (cache?.source !== source() || !Array.isArray(cache.departures)) return []
+export async function yahDepartures($: any, via: Link = sessionConnection()): Promise<{ role: string; at: number; sid: string; machine: string }[]> {
+  if (!configOf(via)) return []
+  const cache = await readJson($, sessionsPath(via))
+  if (cache?.source !== source(via) || !Array.isArray(cache.departures)) return []
   const soon = (await $.clock.now()) + MACHINE_STALE_MS
   return cache.departures.filter((one: any) => typeof one?.role === 'string' && SHORT.test(one.role) && typeof one.at === 'number' && one.at <= soon
     && typeof one.sid === 'string' && SID.test(one.sid) && typeof one.machine === 'string' && MACHINE.test(one.machine))
@@ -859,25 +780,25 @@ export async function yahDepartures($: any): Promise<{ role: string; at: number;
 // isLive : relues dans yah à l'instant, et non dans la relève de la session du bail, qui peut avoir
 // 30 s de retard (une prise de rôle ne doit pas buter sur une session fermée entre-temps) ; yah
 // injoignable : la relève.
-export async function yahRemoteEntries($: any, isLive = false): Promise<Entry[]> {
-  if (!Y.config) return []
+export async function yahRemoteEntries($: any, isLive = false, via: Link = sessionConnection()): Promise<Entry[]> {
+  if (!configOf(via)) return []
   let machines: any[] | undefined
-  if (isLive && (await yahState($)) === 'ready') {
+  if (isLive && (await yahState($, via)) === 'ready') {
     try {
-      const reply = await call($, 'GET', '/sessions?since=0')
+      const reply = await call($, 'GET', '/sessions?since=0', undefined, via)
       if (reply.status !== 200 || !Array.isArray(reply.body?.machines)) throw new Error(`GET /sessions : réponse inattendue (${reply.status}) : ${detailOf(reply)}`)
-      machines = reply.body.machines.filter((one: any) => one?.machine !== Y.config!.machine)
+      machines = reply.body.machines.filter((one: any) => one?.machine !== configOf(via)!.machine)
     } catch (err: any) {
       if (!(err instanceof Unreachable)) throw err
     }
   }
   if (!machines) {
-    const cache = await readJson($, sessionsPath())
-    if (cache?.source !== source() || !Array.isArray(cache.machines)) return []
+    const cache = await readJson($, sessionsPath(via))
+    if (cache?.source !== source(via) || !Array.isArray(cache.machines)) return []
     machines = cache.machines
   }
   const now = await $.clock.now()
-  const current = await renamer($)
+  const current = await renamer($, via)
   const found: { machine: string; entry: any }[] = []
   for (const snap of machines!) {
     if (typeof snap?.machine !== 'string' || !Array.isArray(snap.sessions)) continue
@@ -898,7 +819,7 @@ export async function yahRemoteEntries($: any, isLive = false): Promise<Entry[]>
       })
     }
   }
-  return saneRemote($, found)
+  return saneRemote($, found, via)
 }
 
 // ---------- Groupes réservés ----------
@@ -908,27 +829,27 @@ export async function yahRemoteEntries($: any, isLive = false): Promise<Entry[]>
 // jamais en local une lettre pour un tel rôle (mail.ts). La liste est relevée avec le reste, dans
 // yah/reservations.json ; sans client, aucune réservation n'est connue (ni rôles ni courrier de yah).
 
-function reservationsPath() {
-  return `${dir()}/reservations.json`
+function reservationsPath(via: Link = sessionConnection()) {
+  return `${stateDir(via)}/reservations.json`
 }
 
-async function pullReservations($: any, held: Held) {
-  const reply = await call($, 'GET', '/reservations', { held })
+async function pullReservations($: any, held: Held, via: Link) {
+  const reply = await call($, 'GET', '/reservations', { held }, via)
   const list = reply.body?.reservations
   if (reply.status !== 200 || !Array.isArray(list) || !list.every((one: any) => typeof one?.group === 'string' && GROUP.test(one.group) && typeof one?.machine === 'string' && MACHINE.test(one.machine))) {
     throw new Error(`GET /reservations : réponse inattendue (${reply.status}) : ${detailOf(reply)}`)
   }
-  await writeAtomic($, reservationsPath(), JSON.stringify({ source: source(), reservations: list.map((one: any) => ({ group: one.group, machine: one.machine })) }))
+  await writeAtomic($, reservationsPath(via), JSON.stringify({ source: source(via), reservations: list.map((one: any) => ({ group: one.group, machine: one.machine })) }))
 }
 
 // Les groupes réservés à une autre machine que celle-ci, groupe → machine. Le cache d'un autre serveur
 // ou d'une autre machine ne vaut pas ; client refusé, le dernier relevé vaut encore.
 async function reservedAway($: any): Promise<Map<string, string>> {
   const away = new Map<string, string>()
-  if ((await yahState($)) === 'absent') return away
+  if ((await yahState($)) === 'absent' || !sessionConnection()) return away
   const cache = await readJson($, reservationsPath())
-  if (!Array.isArray(cache?.reservations) || (Y.config && cache.source !== source())) return away
-  const here = Y.config?.machine ?? (typeof cache.source === 'string' ? cache.source.split('|').pop() : undefined)
+  if (!Array.isArray(cache?.reservations) || (configOf() && cache.source !== source())) return away
+  const here = configOf()?.machine ?? (typeof cache.source === 'string' ? cache.source.split('|').pop() : undefined)
   for (const one of cache.reservations) {
     if (typeof one?.group === 'string' && typeof one?.machine === 'string' && one.machine !== here) away.set(one.group, one.machine)
   }
@@ -964,46 +885,46 @@ type Reflected = { key: string; at: number; sid: string; where: string; body: { 
 // Le reflet d'un geste gardé dans l'état d'une session (une réponse de la personne au bandeau) : jamais
 // envoyé d'ici ; si la session se ferme avant de l'envoyer, la session du bail dit ce qui est perdu
 // (sweepQueue).
-export async function reflect($: any, one: { key: string; at: number; where: string; subject: string }) {
-  await writeAtomic($, `${queueDir()}/${one.at}-${one.key}.json`, JSON.stringify({ key: one.key, at: one.at, sid: S.sid, where: one.where, body: { subject: one.subject } }))
+export async function reflect($: any, one: { key: string; at: number; where: string; subject: string }, via: Link) {
+  await writeAtomic($, `${queueDir(via)}/${one.at}-${one.key}.json`, JSON.stringify({ key: one.key, at: one.at, sid: S.sid, where: one.where, body: { subject: one.subject } }))
 }
 
-export async function unreflect($: any, one: { key: string; at: number }) {
-  await $.fs.remove(`${queueDir()}/${one.at}-${one.key}.json`).catch(() => undefined)
+export async function unreflect($: any, one: { key: string; at: number }, via: Link) {
+  await $.fs.remove(`${queueDir(via)}/${one.at}-${one.key}.json`).catch(() => undefined)
 }
 
-function queueDir() {
-  return `${dir()}/file`
+function queueDir(via: Link) {
+  return `${stateDir(via)}/file`
 }
 
 // Un geste vient de changer un fil : la session qui tient le bail relève les fils à son prochain
 // battement, sans attendre SYNC_MS (la destinataire peut être une session d'ici).
-function soonPath() {
-  return `${dir()}/tot`
+function soonPath(via: Link) {
+  return `${stateDir(via)}/tot`
 }
 
-export async function yahSoon($: any) {
-  await writeAtomic($, soonPath(), '')
+export async function yahSoon($: any, via: Link = sessionConnection()) {
+  await writeAtomic($, soonPath(via), '')
 }
 
 // Les reflets de la file sur le poste : ce qu'une session fermée laisse ne partira plus (sa file vivait
 // dans son état) ; dit à la personne, puis retiré. Un fichier qui n'a pas la forme d'un reflet est mis
 // de côté, et dit. Rien n'est jamais envoyé d'ici.
-async function sweepQueue($: any, now: number) {
-  if (!(await $.fs.exists(queueDir()))) return
-  const names = (await $.fs.list(queueDir())).filter((one: any) => one.kind === 'file' && one.name.endsWith('.json')).map((one: any) => one.name).sort()
+async function sweepQueue($: any, now: number, via: Link) {
+  if (!(await $.fs.exists(queueDir(via)))) return
+  const names = (await $.fs.list(queueDir(via))).filter((one: any) => one.kind === 'file' && one.name.endsWith('.json')).map((one: any) => one.name).sort()
   for (const name of names) {
-    const path = `${queueDir()}/${name}`
+    const path = `${queueDir(via)}/${name}`
     const one: Reflected | undefined = await readJson($, path)
     if (!one || typeof one.sid !== 'string' || !SID.test(one.sid) || typeof one.at !== 'number' || typeof one.body?.subject !== 'string') {
-      await alert($, `fichier inattendu dans la file (${path}) : rien n'en part, mis de côté.`)
+      await alert($, `fichier inattendu dans la file (${path}) : rien n'en part, mis de côté.`, via)
       await exec($, ['mv', '-f', path, `${path}.illisible`])
       continue
     }
-    const owner = await readEntry($, one.sid)
+    const owner = await readEntry($, one.sid, via)
     const isLeft = !owner || !isAlive(owner, now) || now - one.at > QUEUE_MS + SYNC_MS * 10
     if (!isLeft) continue
-    await alert($, `message pour ${clip(one.where, 120)} (« ${clip(one.body.subject, SUBJECT_MAX)} ») resté en file quand sa session s'est fermée, sans joindre yah : jamais parti.`)
+    await alert($, `message pour ${clip(one.where, 120)} (« ${clip(one.body.subject, SUBJECT_MAX)} ») resté en file quand sa session s'est fermée, sans joindre yah : jamais parti.`, via)
     await $.fs.remove(path)
   }
 }
@@ -1013,8 +934,8 @@ async function sweepQueue($: any, now: number) {
 // vit encore ; chaque session en calcule ses vues (threads.ts). Relève complète (since=0) de loin en
 // loin : un fil qui ne vit plus en sort.
 
-function threadsPath() {
-  return `${dir()}/fils.json`
+function threadsPath(via: Link) {
+  return `${stateDir(via)}/fils.json`
 }
 
 // La forme des en-têtes gardés : 2 depuis que yah rend reminders, returnsOn et urgency. Un cache d'une autre
@@ -1022,18 +943,18 @@ function threadsPath() {
 const THREADS_SHAPE = 2
 type ThreadsCache = { source: string; shape: number; seq: number; fullAt: number; threads: Header[] }
 
-export async function pullThreads($: any, held: Held, now: number) {
-  const saved: ThreadsCache | undefined = await readJson($, threadsPath())
-  const isKnown = saved?.source === source() && saved?.shape === THREADS_SHAPE && Number.isSafeInteger(saved?.seq)
+export async function pullThreads($: any, held: Held, now: number, via: Link = sessionConnection()) {
+  const saved: ThreadsCache | undefined = await readJson($, threadsPath(via))
+  const isKnown = saved?.source === source(via) && saved?.shape === THREADS_SHAPE && Number.isSafeInteger(saved?.seq)
   const isFull = !isKnown || now - (saved.fullAt ?? 0) >= FULL_MS
   const kept = new Map<number, Header>(isFull ? [] : saved!.threads.map(one => [one.id, one]))
   const since = isFull ? 0 : saved!.seq
   let after = 0
   for (;;) {
-    const reply = await call($, 'GET', `/threads?since=${since}&limit=${PAGE}${after ? `&after=${after}` : ''}`, { held })
+    const reply = await call($, 'GET', `/threads?since=${since}&limit=${PAGE}${after ? `&after=${after}` : ''}`, { held }, via)
     if (reply.status === 304) {
       // Rien depuis le repère. Sur une relève complète (since=0), rien ne vit : le cache est vide, mais relevé.
-      if (isFull) await writeAtomic($, threadsPath(), JSON.stringify({ source: source(), shape: THREADS_SHAPE, seq: since, fullAt: now, threads: [] }))
+      if (isFull) await writeAtomic($, threadsPath(via), JSON.stringify({ source: source(via), shape: THREADS_SHAPE, seq: since, fullAt: now, threads: [] }))
       return
     }
     const { seq, more, threads } = reply.body ?? {}
@@ -1042,7 +963,7 @@ export async function pullThreads($: any, held: Held, now: number) {
     }
     for (const one of threads) {
       if (!isHeader(one)) {
-        await logOnce($, `yah : en-tête de fil hors forme, ignoré (${clip(JSON.stringify(one), 200)})`)
+        await logOnce($, `yah : en-tête de fil hors forme, ignoré (${clip(JSON.stringify(one), 200)})`, via)
         continue
       }
       if (isLive(one)) kept.set(one.id, one)
@@ -1050,7 +971,7 @@ export async function pullThreads($: any, held: Held, now: number) {
       after = Math.max(after, one.seq)
     }
     if (more === true && threads.length) continue
-    await writeAtomic($, threadsPath(), JSON.stringify({ source: source(), shape: THREADS_SHAPE, seq, fullAt: isFull ? now : saved!.fullAt, threads: [...kept.values()] }))
+    await writeAtomic($, threadsPath(via), JSON.stringify({ source: source(via), shape: THREADS_SHAPE, seq, fullAt: isFull ? now : saved!.fullAt, threads: [...kept.values()] }))
     return
   }
 }
@@ -1062,22 +983,22 @@ function isHeader(one: any): one is Header {
 
 // Un en-tête rendu par un geste de cette session, porté aussitôt dans le cache, sans toucher à son repère :
 // la relève suivante le redonne de toute façon. Un en-tête plus ancien que celui du cache ne le remplace pas.
-export async function noteHeader($: any, header: Header) {
-  const saved: ThreadsCache | undefined = await readJson($, threadsPath())
-  if (saved?.source !== source()) return
+export async function noteHeader($: any, header: Header, via: Link) {
+  const saved: ThreadsCache | undefined = await readJson($, threadsPath(via))
+  if (saved?.source !== source(via)) return
   const known = saved.threads.find(one => one.id === header.id)
   if (known && known.seq >= header.seq) return
   const others = saved.threads.filter(one => one.id !== header.id)
-  await writeAtomic($, threadsPath(), JSON.stringify({ ...saved, threads: isLive(header) ? [...others, header] : others }))
+  await writeAtomic($, threadsPath(via), JSON.stringify({ ...saved, threads: isLive(header) ? [...others, header] : others }))
 }
 
 // Les en-têtes relevés sur ce poste (vide tant que la session du bail n'a rien relevé).
-export async function threadHeaders($: any): Promise<Header[]> {
-  if (!Y.config) return []
-  const saved: ThreadsCache | undefined = await readJson($, threadsPath())
-  if (saved?.source !== source()) return []
+export async function threadHeaders($: any, via: Link = sessionConnection()): Promise<Header[]> {
+  if (!configOf(via)) return []
+  const saved: ThreadsCache | undefined = await readJson($, threadsPath(via))
+  if (saved?.source !== source(via)) return []
   // Un en-tête relevé juste avant un renommage porte encore l'ancien nom.
-  const current = await renamer($)
+  const current = await renamer($, via)
   return saved.threads.map(one => ({
     ...one, author: current(one.author), assignee: current(one.assignee), to: one.to && 'actor' in one.to ? { actor: current(one.to.actor) } : one.to,
     last: one.last && { ...one.last, author: current(one.last.author) }, readers: one.readers.map(reader => ({ ...reader, actor: current(reader.actor) })),
@@ -1086,11 +1007,11 @@ export async function threadHeaders($: any): Promise<Header[]> {
 
 // Des fils avec leurs messages, ceux que cette session peut lire (les autres manquent) ; yah injoignable
 // ou un refus : une erreur.
-export async function yahThreads($: any, ids: number[]): Promise<Thread[]> {
-  if ((await yahState($)) !== 'ready') throw new Error(`pas de client yah : ${Y.told || 'coupé'}`)
+export async function yahThreads($: any, ids: number[], via: Link = sessionConnection()): Promise<Thread[]> {
+  if ((await yahState($, via)) !== 'ready') throw new Error(`pas de client yah : ${yahRefusal(via) || 'coupé'}`)
   const wanted = [...new Set(ids)]
   if (!wanted.length || wanted.length > 50 || !wanted.every(id => Number.isSafeInteger(id) && id > 0)) throw new Error('il faut 1 à 50 numéros de fil')
-  const reply = await call($, 'GET', `/threads?ids=${wanted.join(',')}`, { isSession: true, isForbiddenAnswer: true })
+  const reply = await call($, 'GET', `/threads?ids=${wanted.join(',')}`, { isSession: true, isForbiddenAnswer: true }, via)
   if (reply.status !== 200 || !Array.isArray(reply.body?.threads)) throw new Error(`yah ne rend pas les fils ${wanted.join(', ')} (${reply.status}) : ${detailOf(reply)}`)
   return reply.body.threads.filter((one: any): one is Thread => isHeader(one) && Array.isArray((one as any).messages))
 }
@@ -1100,11 +1021,11 @@ export async function yahThreads($: any, ids: number[]): Promise<Thread[]> {
 // rôle sous lui, a pris part. next : le repère de la page suivante (before), null à la fin.
 export type Finished = Header & { result: string | null }
 export type HistoryAsk = { q?: string; actor?: string; since?: number; until?: number; before?: string; limit?: number }
-export async function yahHistory($: any, ask: HistoryAsk): Promise<{ threads: Finished[]; next: string | null }> {
-  if ((await yahState($)) !== 'ready') throw new Error(`pas de client yah : ${Y.told || 'coupé'}`)
+export async function yahHistory($: any, ask: HistoryAsk, via: Link = sessionConnection()): Promise<{ threads: Finished[]; next: string | null }> {
+  if ((await yahState($, via)) !== 'ready') throw new Error(`pas de client yah : ${yahRefusal(via) || 'coupé'}`)
   const query = Object.entries(ask).filter(([, value]) => value !== undefined && value !== '')
     .map(([name, value]) => `${name}=${encodeURIComponent(String(value))}`).join('&')
-  const reply = await call($, 'GET', `/history${query ? `?${query}` : ''}`, { isSession: true, isForbiddenAnswer: true })
+  const reply = await call($, 'GET', `/history${query ? `?${query}` : ''}`, { isSession: true, isForbiddenAnswer: true }, via)
   if (reply.status !== 200 || !Array.isArray(reply.body?.threads)) throw new Error(`yah ne rend pas l'historique (${reply.status}) : ${detailOf(reply)}`)
   const next = reply.body.next
   if (next !== null && typeof next !== 'string') throw new Error(`yah rend un repère de page illisible : ${clip(JSON.stringify(next), 60)}`)
@@ -1113,8 +1034,8 @@ export async function yahHistory($: any, ask: HistoryAsk): Promise<{ threads: Fi
 
 // L'accusé de lecture d'un fil jusqu'à ce message, posé quand son corps vient d'entrer dans le contexte
 // (outil read). Une erreur est dite, sans retenir : le fil reste en Nouvelles, et sera relu.
-export async function yahThreadRead($: any, id: number, upTo: number, channel?: 'bandeau'): Promise<void> {
-  const reply = await call($, 'POST', `/threads/${id}/read`, { body: { upTo }, isWrite: true, channel, isForbiddenAnswer: true })
+export async function yahThreadRead($: any, id: number, upTo: number, channel?: 'bandeau', via: Link = sessionConnection()): Promise<void> {
+  const reply = await call($, 'POST', `/threads/${id}/read`, { body: { upTo }, isWrite: true, channel, isForbiddenAnswer: true }, via)
   if (reply.status !== 200) throw new Error(`accusé de lecture du fil ${id} refusé (${reply.status}) : ${detailOf(reply)}`)
 }
 
@@ -1128,8 +1049,8 @@ export type Opening = {
 // Un POST part toujours sous une Idempotency-Key. Sans réponse sûre (délai, coupure, 5xx), il est rejoué
 // sous la même clé, MAYBE_TRIES fois en tout : yah ne le double pas. Le doute qui reste lève l'erreur
 // d'origine (isMaybeDone) : l'appelant dit « peut-être parti ». Un PATCH n'est pas rejoué.
-async function threadGesture($: any, method: string, path: string, body: unknown, options: { channel?: 'bandeau' | 'invite'; version?: number; idempotencyKey?: string } = {}): Promise<Header> {
-  if ((await yahState($)) !== 'ready') throw new Error(`pas de client yah : ${Y.told || 'coupé'}`)
+async function threadGesture($: any, method: string, path: string, body: unknown, options: { channel?: 'bandeau' | 'invite'; version?: number; idempotencyKey?: string } = {}, via: Link = sessionConnection()): Promise<Header> {
+  if ((await yahState($, via)) !== 'ready') throw new Error(`pas de client yah : ${yahRefusal(via) || 'coupé'}`)
   const idempotencyKey = options.idempotencyKey ?? (method === 'POST' ? crypto.randomUUID() : undefined)
   const headers: Record<string, string> = {
     ...(options.version !== undefined ? { 'If-Match': `"${options.version}"` } : {}),
@@ -1138,7 +1059,7 @@ async function threadGesture($: any, method: string, path: string, body: unknown
   let reply: Reply
   for (let attempt = 1; ; attempt++) {
     try {
-      reply = await call($, method, path, { body, headers, isWrite: true, channel: options.channel as any, isForbiddenAnswer: true })
+      reply = await call($, method, path, { body, headers, isWrite: true, channel: options.channel as any, isForbiddenAnswer: true }, via)
       break
     } catch (err: any) {
       if (!idempotencyKey || !isMaybeDone(err) || attempt >= MAYBE_TRIES) throw err
@@ -1146,8 +1067,8 @@ async function threadGesture($: any, method: string, path: string, body: unknown
     }
   }
   if ((reply.status !== 200 && reply.status !== 201) || !isHeader(reply.body)) throw new ThreadRefused(reply.status, `${method} ${path} refusé par yah (${reply.status}) : ${detailOf(reply)}`, reply.body?.detail?.code)
-  await noteHeader($, reply.body).catch((err: any) => logOnce($, `yah : cache des fils non mis à jour (${err?.message ?? err})`))
-  await yahSoon($).catch((err: any) => logOnce($, `yah : relève avancée non demandée (${err?.message ?? err})`))
+  await noteHeader($, reply.body, via).catch((err: any) => logOnce($, `yah : cache des fils non mis à jour (${err?.message ?? err})`, via))
+  await yahSoon($, via).catch((err: any) => logOnce($, `yah : relève avancée non demandée (${err?.message ?? err})`, via))
   return reply.body
 }
 
@@ -1165,23 +1086,23 @@ export class ThreadRefused extends Error {
 export function openThread($: any, opening: Opening, options: { channel?: 'invite'; idempotencyKey?: string } = {}) {
   return threadGesture($, 'POST', '/threads', opening, options)
 }
-export function writeThread($: any, id: number, message: { text?: string; choice?: number; upTo?: number }, options: { channel?: 'bandeau'; idempotencyKey?: string } = {}) {
-  return threadGesture($, 'POST', `/threads/${id}/messages`, message, options)
+export function writeThread($: any, id: number, message: { text?: string; choice?: number; upTo?: number }, options: { channel?: 'bandeau'; idempotencyKey?: string } = {}, via: Link) {
+  return threadGesture($, 'POST', `/threads/${id}/messages`, message, options, via)
 }
 // « Non, fais-le toi » : la personne rend une tâche à l'agent qui la lui confiait, qui la porte seul.
-export function handOverThread($: any, id: number, upTo: number, options: { channel?: 'bandeau'; idempotencyKey?: string } = {}) {
-  return threadGesture($, 'POST', `/threads/${id}/hand-over`, { upTo }, options)
+export function handOverThread($: any, id: number, upTo: number, options: { channel?: 'bandeau'; idempotencyKey?: string } = {}, via: Link) {
+  return threadGesture($, 'POST', `/threads/${id}/hand-over`, { upTo }, options, via)
 }
 // La personne n'a rien à y faire avant ce jour (AAAA-MM-JJ) : la demande, qu'elle porte toujours, ne l'attend plus
 // jusque-là.
-export function putOffThread($: any, id: number, until: string, upTo: number, options: { channel?: 'bandeau'; idempotencyKey?: string } = {}) {
-  return threadGesture($, 'POST', `/threads/${id}/put-off`, { until, upTo }, options)
+export function putOffThread($: any, id: number, until: string, upTo: number, options: { channel?: 'bandeau'; idempotencyKey?: string } = {}, via: Link) {
+  return threadGesture($, 'POST', `/threads/${id}/put-off`, { until, upTo }, options, via)
 }
 // yah exige la version lue (If-Match) pour clore un fil : 428 sans elle.
 // upTo : pour la personne (canal bandeau), le dernier message qu'elle avait sous les yeux.
-export function closeThread($: any, id: number, status: 'faite' | 'abandonnee', result: string, options: { channel?: 'bandeau'; version: number; idempotencyKey?: string; upTo?: number; isFinal?: boolean }) {
+export function closeThread($: any, id: number, status: 'faite' | 'abandonnee', result: string, options: { channel?: 'bandeau'; version: number; idempotencyKey?: string; upTo?: number; isFinal?: boolean }, via: Link = sessionConnection()) {
   const { upTo, isFinal, ...rest } = options
-  return threadGesture($, 'POST', `/threads/${id}/close`, { status, result, ...(upTo !== undefined ? { upTo } : {}), ...(isFinal ? { isFinal } : {}) }, rest)
+  return threadGesture($, 'POST', `/threads/${id}/close`, { status, result, ...(upTo !== undefined ? { upTo } : {}), ...(isFinal ? { isFinal } : {}) }, rest, via)
 }
 export function reopenThread($: any, id: number, text: string, options: { idempotencyKey?: string } = {}) {
   return threadGesture($, 'POST', `/threads/${id}/reopen`, { text }, options)
@@ -1201,8 +1122,8 @@ export type ToolReply = { text: string; threads: Header[]; then: { take?: string
 // L'issue d'un appel : la réponse ; un refus, la phrase de yah pour la session ; une question à poser à la personne.
 export type ToolAnswer = { kind: 'done'; reply: ToolReply } | { kind: 'refused'; text: string } | { kind: 'confirm'; title: string; message: string; options: string[] }
 
-function toolsPath() {
-  return `${dir()}/outils.json`
+function toolsPath(via: Link) {
+  return `${stateDir(via)}/outils.json`
 }
 
 // Les outils que le mod connaît, chacun une fois ; sinon une erreur qui dit ce qui manque. project peut manquer : un
@@ -1224,21 +1145,21 @@ function isUnknownTool(one: any): boolean {
 
 // Les outils gardés sur le poste pour ce serveur ; undefined s'il n'y en a pas, ou sans client yah. Au
 // démarrage, le client n'est pas encore lu : il l'est ici (un fichier local, sans réseau).
-export async function savedTools($: any): Promise<Tools | undefined> {
-  if ((await yahState($)) !== 'ready') return undefined
-  const saved = await readJson($, toolsPath())
-  return saved?.source === source() ? toolsOf(saved) : undefined
+export async function savedTools($: any, via: Link = sessionConnection()): Promise<Tools | undefined> {
+  if ((await yahState($, via)) !== 'ready') return undefined
+  const saved = await readJson($, toolsPath(via))
+  return saved?.source === source(via) ? toolsOf(saved) : undefined
 }
 
 // Les outils tels que yah les donne à l'instant, gardés sur le poste.
-export async function yahTools($: any): Promise<Tools> {
-  if ((await yahState($)) !== 'ready') throw new Unreachable(`pas de client yah : ${Y.told || 'coupé'}`, false)
-  const reply = await call($, 'GET', '/tools')
+export async function yahTools($: any, via: Link = sessionConnection()): Promise<Tools> {
+  if ((await yahState($, via)) !== 'ready') throw new Unreachable(`pas de client yah : ${yahRefusal(via) || 'coupé'}`, false)
+  const reply = await call($, 'GET', '/tools', undefined, via)
   if (reply.status !== 200) throw new Error(`GET /tools refusé par yah (${reply.status}) : ${detailOf(reply)}`)
   const tools = toolsOf(reply.body)
   const unknown = (reply.body.tools as any[]).filter(isUnknownTool).map(one => clip(one.name, 40))
-  if (unknown.length) await logOnce($, `yah : outils que cette version du mod ne connaît pas, laissés de côté : ${unknown.join(', ')}`)
-  await writeAtomic($, toolsPath(), JSON.stringify({ source: source(), ...tools }))
+  if (unknown.length) await logOnce($, `yah : outils que cette version du mod ne connaît pas, laissés de côté : ${unknown.join(', ')}`, via)
+  await writeAtomic($, toolsPath(via), JSON.stringify({ source: source(via), ...tools }))
   return tools
 }
 
@@ -1246,13 +1167,13 @@ export async function yahTools($: any): Promise<Tools> {
 // rejoué sous la même clé, MAYBE_TRIES envois en tout, et le doute qui reste lève l'erreur d'origine
 // (isMaybeDone). Les en-têtes rendus vont aussitôt au cache, et la relève est avancée : un fil, un texte ou
 // un rôle a pu changer.
-export async function callTool($: any, name: ToolName, args: Record<string, unknown>, isConfirmed: boolean, idempotencyKey: string): Promise<ToolAnswer> {
-  if ((await yahState($)) !== 'ready') throw new Unreachable(`pas de client yah : ${Y.told || 'coupé'}`, false)
+export async function callTool($: any, name: ToolName, args: Record<string, unknown>, isConfirmed: boolean, idempotencyKey: string, via: Link = sessionConnection()): Promise<ToolAnswer> {
+  if ((await yahState($, via)) !== 'ready') throw new Unreachable(`pas de client yah : ${yahRefusal(via) || 'coupé'}`, false)
   const body = { arguments: args, ...(isConfirmed ? { confirmed: true } : {}) }
   let reply: Reply
   for (let attempt = 1; ; attempt++) {
     try {
-      reply = await call($, 'POST', `/tools/${name}`, { body, headers: { 'Idempotency-Key': idempotencyKey }, isWrite: true, isForbiddenAnswer: true })
+      reply = await call($, 'POST', `/tools/${name}`, { body, headers: { 'Idempotency-Key': idempotencyKey }, isWrite: true, isForbiddenAnswer: true }, via)
       break
     } catch (err: any) {
       if (!isMaybeDone(err) || attempt >= MAYBE_TRIES) throw err
@@ -1269,24 +1190,31 @@ export async function callTool($: any, name: ToolName, args: Record<string, unkn
     throw new Error(`POST /tools/${name} refusé par yah (${reply.status}) : ${detailOf(reply)}`)
   }
   const threads: Header[] = said.threads.filter(isHeader)
-  for (const one of threads) await noteHeader($, one).catch((err: any) => logOnce($, `yah : cache des fils non mis à jour (${err?.message ?? err})`))
-  await yahSoon($).catch((err: any) => logOnce($, `yah : relève avancée non demandée (${err?.message ?? err})`))
+  for (const one of threads) await noteHeader($, one, via).catch((err: any) => logOnce($, `yah : cache des fils non mis à jour (${err?.message ?? err})`, via))
+  await yahSoon($, via).catch((err: any) => logOnce($, `yah : relève avancée non demandée (${err?.message ?? err})`, via))
   const then = { ...(typeof said.then.take === 'string' ? { take: said.then.take } : {}), ...(typeof said.then.adopt === 'string' ? { adopt: said.then.adopt } : {}) }
   return { kind: 'done', reply: { text: said.text, threads, then, version: said.version } }
 }
 
 // ---------- Remise et pause ----------
 
-function deliveryPath() {
-  return `${dir()}/remise.json`
+function deliveryPath(via: Link = sessionConnection()) {
+  return `${stateDir(via)}/remise.json`
 }
 
 // Une page du site, à l'adresse que yah donne (pullPreferences) : celle où la personne se connecte n'est pas toujours celle
 // des machines. Un yah plus ancien ne la donne pas : c'est alors la même.
 async function sitePage($: any, path: string): Promise<string> {
-  if (!Y.config) throw new Error('pas de client yah')
+  const one = sessionConnection()
+  if (!one?.config) throw new Error('pas de client yah')
   const { site } = await readPreferences($)
-  return `${typeof site === 'string' ? site : Y.config.url.replace(/\/+$/, '')}${path}`
+  return `${typeof site === 'string' ? site : one.config.url.replace(/\/+$/, '')}${prefixOf(one)}${path}`
+}
+
+// Le même numéro désigne une autre demande dans l'organisation de la première connexion, celle des adresses sans préfixe :
+// celles de la seconde la nomment.
+function prefixOf(one: Connection): string {
+  return one.isFirst || !one.name ? '' : `/o/${encodeURIComponent(one.name)}`
 }
 
 // La page d'un fil sur /boite, où la personne répond de partout.
@@ -1300,21 +1228,21 @@ export function historyPage($: any, id: number): Promise<string> {
 }
 
 // Le réglage de remise et la pause, tels que yah les donne (seule la personne les change, sur /boite).
-async function pullDelivery($: any, held: Held, now: number) {
-  const reply = await call($, 'GET', '/delivery', { held })
+async function pullDelivery($: any, held: Held, now: number, via: Link) {
+  const reply = await call($, 'GET', '/delivery', { held }, via)
   const paused = reply.body?.paused
   if (reply.status !== 200 || !Number.isSafeInteger(reply.body?.version) ||
     !(paused === null || (typeof paused?.since === 'number' && typeof paused?.by === 'string'))) {
     throw new Error(`GET /delivery : réponse inattendue (${reply.status}) : ${detailOf(reply)}`)
   }
-  await writeAtomic($, deliveryPath(), JSON.stringify({ source: source(), version: reply.body.version, paused, at: now }))
+  await writeAtomic($, deliveryPath(via), JSON.stringify({ source: source(via), version: reply.body.version, paused, at: now }))
 }
 
 // La pause telle que la machine l'a relevée en dernier : paused ({since, by}, ou null : pas de pause)
 // et at, l'heure du relevé ; undefined sans relevé de ce serveur et de cette machine (client absent,
 // pas encore chargé, ou jamais relevé).
 export async function mailDelivery($: any): Promise<{ paused: { since: number; by: string } | null; at: number } | undefined> {
-  if (!Y.config) return undefined
+  if (!configOf()) return undefined
   const cache = await readJson($, deliveryPath())
   return cache?.source === source() && typeof cache.at === 'number' && cache.paused !== undefined ? { paused: cache.paused, at: cache.at } : undefined
 }
@@ -1326,32 +1254,31 @@ export async function mailPause($: any): Promise<{ since: number; by: string } |
 // ---------- Les réglages de la personne ----------
 // Elle les choisit sur le site ; yah les applique lui-même (les couleurs arrivent par urgency), sauf restMinutes : les
 // minutes après lesquelles une session est dite au repos, et infoWakes : une info ouvre-t-elle un tour (fils.ts) ? absente,
-// non. À côté d'elles, organisation (registry.ts), turnWakes (awaitsTurn) et site : l'adresse des pages de yah (sitePage). yah injoignable, ou d'avant cette route (404) : la dernière valeur lue reste.
+// non. À côté d'elles, organisation et organisationId (connexions.ts), turnWakes (awaitsTurn) et site : l'adresse des pages de yah (sitePage). yah injoignable, ou d'avant cette route (404) : la dernière valeur lue reste.
 
 // Une adresse seule, sans chemin ; http vers ce poste seulement.
 const SITE = /^(https:\/\/[A-Za-z0-9.-]+|http:\/\/(localhost|127\.0\.0\.1))(:\d{1,5})?$/
 
-function preferencesPath() {
-  return `${dir()}/reglages.json`
-}
-
-async function pullPreferences($: any, held: Held, now: number) {
-  const reply = await call($, 'GET', '/preferences', { held })
-  Y.preferencesAt = now
+async function pullPreferences($: any, via: Connection, held: Held, now: number) {
+  const reply = await call($, 'GET', '/preferences', { held }, via)
+  via.cycle.preferencesAt = now
   if (reply.status === 404) return
   const { restMinutes, infoWakes = false } = reply.body?.rules ?? {}
-  const { site, turnWakes = false, organisation: org = '' } = reply.body ?? {}
+  const { site, turnWakes = false, organisation = '', organisationId } = reply.body ?? {}
   const isSite = site === undefined || (typeof site === 'string' && SITE.test(site))
-  if (reply.status !== 200 || !Number.isSafeInteger(restMinutes) || restMinutes < 1 || typeof infoWakes !== 'boolean' || typeof turnWakes !== 'boolean' || typeof org !== 'string' || !isSite) {
+  if (reply.status !== 200 || !Number.isSafeInteger(restMinutes) || restMinutes < 1 || typeof infoWakes !== 'boolean' || typeof turnWakes !== 'boolean' || typeof organisation !== 'string' || !isSite
+    || !(organisationId === undefined || (typeof organisationId === 'string' && ORG_ID.test(organisationId)))) {
     throw new Error(`GET /preferences : réponse inattendue (${reply.status}) : ${detailOf(reply)}`)
   }
-  await writeAtomic($, preferencesPath(), JSON.stringify({ source: source(), restMinutes, infoWakes, turnWakes, site, organisation: org }))
+  await writeAtomic($, preferencesPath(via), JSON.stringify({ source: source(via), restMinutes, infoWakes, turnWakes, site, organisation, organisationId }))
+  await setOrganisation($, via, { organisation, organisationId })
+  followSession()
 }
 
-async function readPreferences($: any): Promise<{ restMinutes?: unknown; infoWakes?: unknown; turnWakes?: unknown; site?: unknown; organisation?: unknown }> {
-  if (!Y.config) return {}
-  const cache = await readJson($, preferencesPath())
-  return cache?.source === source() ? cache : {}
+async function readPreferences($: any, via: Link = sessionConnection()): Promise<{ restMinutes?: unknown; infoWakes?: unknown; turnWakes?: unknown; site?: unknown }> {
+  if (!via?.config) return {}
+  const cache = await readJson($, preferencesPath(via))
+  return cache?.source === source(via) ? cache : {}
 }
 
 export async function restMinutes($: any): Promise<number> {
@@ -1364,14 +1291,8 @@ export async function infoWakes($: any): Promise<boolean> {
 }
 
 // Un message dans une demande ouverte ne réveille-t-il que son porteur (threads.ts, awaitsTurn) ? absent, non.
-export async function turnWakes($: any): Promise<boolean> {
-  return (await readPreferences($)).turnWakes === true
-}
-
-// Le nom de l'organisation qui répond à cette connexion ; inconnu, ou une installation à une seule personne : absent.
-export async function organisation($: any): Promise<string | undefined> {
-  const kept = (await readPreferences($)).organisation
-  return typeof kept === 'string' && kept ? kept : undefined
+export async function turnWakes($: any, via: Link = sessionConnection()): Promise<boolean> {
+  return (await readPreferences($, via)).turnWakes === true
 }
 
 // ---------- Ce qui attend la personne ----------
@@ -1392,10 +1313,10 @@ function emptyFeed<T>(): Feed<T> {
   return { since: 0, fullAt: 0, items: {} }
 }
 
-function readyReleve(raw: any): Releve {
+function readyReleve(raw: any, via: Link): Releve {
   const feed = (one: any) => (Number.isSafeInteger(one?.since) && typeof one?.fullAt === 'number' && one?.items && typeof one.items === 'object' ? one : emptyFeed())
-  if (raw?.source === source()) return { source: raw.source, texts: feed(raw.texts), actors: feed(raw.actors), projects: feed(raw.projects) }
-  return { source: source(), texts: emptyFeed(), actors: emptyFeed(), projects: emptyFeed() }
+  if (raw?.source === source(via)) return { source: raw.source, texts: feed(raw.texts), actors: feed(raw.actors), projects: feed(raw.projects) }
+  return { source: source(via), texts: emptyFeed(), actors: emptyFeed(), projects: emptyFeed() }
 }
 
 function isCardName(name: unknown): name is string {
@@ -1449,21 +1370,21 @@ function takeProject(raw: any): Taken<ProjectRow> {
 // Une route, depuis le repère de sa part du cache, ou depuis 0 quand la relève complète est due. replaces : les
 // clés que l'élément reçu remplace (un rôle renommé, ses anciens noms). Rend
 // la part à jour ; une erreur la laisse telle quelle.
-async function pullFeed<T>($: any, part: Part, feed: Feed<T>, take: (raw: any) => Taken<T>, held: Held, now: number, replaces: (one: T) => string[] = () => []): Promise<Feed<T>> {
+async function pullFeed<T>($: any, part: Part, feed: Feed<T>, take: (raw: any) => Taken<T>, held: Held, now: number, replaces: (one: T) => string[] = () => [], via: Link): Promise<Feed<T>> {
   const isFull = !feed.fullAt || now - feed.fullAt >= FULL_MS
   const next: Feed<T> = isFull ? { since: 0, fullAt: now, items: {} } : { ...feed, items: { ...feed.items } }
   for (;;) {
     const path = `/${part}?since=${next.since}${part === 'texts' ? `&limit=${PAGE}` : ''}`
-    const reply = await call($, 'GET', path, { held })
+    const reply = await call($, 'GET', path, { held }, via)
     if (reply.status === 304) break
     const list = reply.body?.[part]
     if (reply.status !== 200 || !Number.isSafeInteger(reply.body?.seq) || !Array.isArray(list)) {
-      if (reply.status === 404) await alertOnce($, `yah ne sert pas GET /${part} (404) : ce yah est plus ancien que ce mod. Les sessions gardent les consignes qu'elles ont ; une session neuve n'en a pas.`)
+      if (reply.status === 404) await alertOnce($, `yah ne sert pas GET /${part} (404) : ce yah est plus ancien que ce mod. Les sessions gardent les consignes qu'elles ont ; une session neuve n'en a pas.`, via)
       throw new Error(`GET /${part} : réponse inattendue (${reply.status}) : ${detailOf(reply)}`)
     }
     for (const raw of list) {
       const one = take(raw)
-      if (typeof one === 'string') await logOnce($, one)
+      if (typeof one === 'string') await logOnce($, one, via)
       else if (one) {
         for (const gone of replaces(one[1])) delete next.items[gone]
         next.items[one[0]] = one[1]
@@ -1475,15 +1396,15 @@ async function pullFeed<T>($: any, part: Part, feed: Feed<T>, take: (raw: any) =
   return next
 }
 
-async function pullReleve($: any, held: Held, now: number) {
-  const raw = await readJson($, relevePath())
-  const releve = readyReleve(raw)
+async function pullReleve($: any, held: Held, now: number, via: Link) {
+  const raw = await readJson($, relevePath(via))
+  const releve = readyReleve(raw, via)
   const before = JSON.stringify(releve), actorsBefore = releve.actors.items
   let failure: unknown
   const steps: [Part, () => Promise<void>][] = [
-    ['texts', async () => { releve.texts = await pullFeed($, 'texts', releve.texts, takeText, held, now) }],
-    ['actors', async () => { releve.actors = await pullFeed($, 'actors', releve.actors, takeActor, held, now, one => (one.formerNames ?? []).map(key)) }],
-    ['projects', async () => { releve.projects = await pullFeed($, 'projects', releve.projects, takeProject, held, now) }],
+    ['texts', async () => { releve.texts = await pullFeed($, 'texts', releve.texts, takeText, held, now, undefined, via) }],
+    ['actors', async () => { releve.actors = await pullFeed($, 'actors', releve.actors, takeActor, held, now, one => (one.formerNames ?? []).map(key), via) }],
+    ['projects', async () => { releve.projects = await pullFeed($, 'projects', releve.projects, takeProject, held, now, undefined, via) }],
   ]
   for (const [, step] of steps) {
     try {
@@ -1491,15 +1412,15 @@ async function pullReleve($: any, held: Held, now: number) {
     } catch (err) {
       failure ??= err
       if (err instanceof Stop || (err instanceof Unreachable && err.isNoAnswer)) break
-      if (failure !== err) await logOnce($, `yah : ${clip((err as any)?.message ?? err, DETAIL_MAX)}`)
+      if (failure !== err) await logOnce($, `yah : ${clip((err as any)?.message ?? err, DETAIL_MAX)}`, via)
     }
   }
   followRenames(releve)
   // L'heure d'après les réponses : un rôle déplacé pendant la relève n'est jamais daté d'avant son déplacement.
   noteGroups(actorsBefore, releve, await $.clock.now())
   const isWhole = releve.texts.fullAt && releve.actors.fullAt && releve.projects.fullAt
-  if (isWhole && JSON.stringify(releve) !== before) await writeAtomic($, relevePath(), JSON.stringify(releve))
-  if (isWhole) await syncWorkFolders($, releve)
+  if (isWhole && JSON.stringify(releve) !== before) await writeAtomic($, relevePath(via), JSON.stringify(releve))
+  if (isWhole) await syncWorkFolders($, releve, via)
   if (failure) throw failure
 }
 
@@ -1514,9 +1435,9 @@ async function pullReleve($: any, held: Held, now: number) {
 // Le dossier de travail d'un groupe : un chemin sous le dossier des projets (isWorkDir), tel qu'il
 // s'écrit et là où il mène, comparé au chemin réel du dossier des projets ; il doit exister ici, il
 // n'est jamais créé.
-async function workFolder($: any, declared: string): Promise<{ folder: string; root: string } | { refusal: string; isAlert: boolean }> {
+async function workFolder($: any, declared: string, via: Link): Promise<{ folder: string; root: string } | { refusal: string; isAlert: boolean }> {
   const folder = declared.replace(/\/+$/, '')
-  const base = Y.config?.workspaceRoot
+  const base = workspaceRoot(via)
   if (!base) return { refusal: 'le client yah est coupé', isAlert: false }
   if (!isWorkDir(folder, base)) return { refusal: `le dossier de travail ${clip(folder, 80)} n'est pas un chemin sous le dossier des projets ${base} (workspaceRoot de client.json), sans dossier caché ni « .. »`, isAlert: true }
   const root = await realOf($, folder)
@@ -1529,12 +1450,12 @@ async function workFolder($: any, declared: string): Promise<{ folder: string; r
 
 // Le dossier de travail d'un groupe sur cette machine, d'après le cache de yah : le groupe actif, son dossier
 // déclaré et présent ici ; sinon pourquoi il n'y en a pas.
-export async function groupFolder($: any, group: string): Promise<{ folder: string } | { refusal: string }> {
-  const project = await projectRow($, group)
+export async function groupFolder($: any, group: string, via: Link): Promise<{ folder: string } | { refusal: string }> {
+  const project = await projectRow($, group, via)
   if (!project) return { refusal: `le groupe « ${group} » n'est pas dans le cache de yah` }
   if (project.status !== 'active') return { refusal: `le groupe « ${group} » est archivé` }
   if (!project.folder) return { refusal: `le groupe « ${group} » n'a pas de dossier de travail dans yah` }
-  const place = await workFolder($, project.folder)
+  const place = await workFolder($, project.folder, via)
   return 'refusal' in place ? { refusal: place.refusal } : { folder: place.folder }
 }
 
@@ -1545,11 +1466,11 @@ async function realOf($: any, path: string): Promise<string | undefined> {
 
 // <dossier>/.claude/session.json rattache le dossier de travail à son groupe : écrit s'il manque ;
 // présent pour un autre groupe, il reste tel quel, et c'est dit.
-async function sessionFile($: any, group: string, root: string) {
+async function sessionFile($: any, group: string, root: string, via: Link) {
   const path = `${root}/.claude/session.json`
   if (await $.fs.exists(path)) {
     const own = (await readJson($, path))?.group
-    if (typeof own !== 'string' || key(own) !== key(group)) await alertOnce($, `${path} rattache le dossier de travail du groupe « ${group} » à ${typeof own === 'string' ? `« ${clip(own, 80)} »` : 'rien de lisible'} : il reste tel quel.`)
+    if (typeof own !== 'string' || key(own) !== key(group)) await alertOnce($, `${path} rattache le dossier de travail du groupe « ${group} » à ${typeof own === 'string' ? `« ${clip(own, 80)} »` : 'rien de lisible'} : il reste tel quel.`, via)
     return
   }
   const made = await exec($, ['mkdir', '-p', `${root}/.claude`])
@@ -1573,20 +1494,20 @@ async function isSharedFolder($: any, group: string, root: string, projects: Pro
   return false
 }
 
-export async function syncWorkFolders($: any, releve: Releve) {
-  for (const group of await adoptedGroups($)) {
+export async function syncWorkFolders($: any, releve: Releve, via: Link = sessionConnection()) {
+  for (const group of await adoptedGroups($, via)) {
     const project = releve.projects.items[group]
     if (project?.status !== 'active' || !project.folder) continue
-    const place = await workFolder($, project.folder)
+    const place = await workFolder($, project.folder, via)
     if ('refusal' in place) {
-      if (place.isAlert) await alertOnce($, `le dossier de travail du groupe « ${group} » : ${place.refusal} ; .claude/session.json n'y est pas écrit.`)
+      if (place.isAlert) await alertOnce($, `le dossier de travail du groupe « ${group} » : ${place.refusal} ; .claude/session.json n'y est pas écrit.`, via)
       continue
     }
     if (await isSharedFolder($, group, place.root, Object.values(releve.projects.items))) continue
     try {
-      await sessionFile($, group, place.root)
+      await sessionFile($, group, place.root, via)
     } catch (err: any) {
-      await logOnce($, `yah : dossier de travail du groupe « ${group} » : ${clip(err?.message ?? err, DETAIL_MAX)}`)
+      await logOnce($, `yah : dossier de travail du groupe « ${group} » : ${clip(err?.message ?? err, DETAIL_MAX)}`, via)
     }
   }
 }

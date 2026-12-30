@@ -1,5 +1,5 @@
+import { machineDir } from './connexions'
 import { S } from './state'
-import { yahDir } from './store'
 import { readJson, writeAtomic } from './util'
 
 // ---------- Ce que le site regarde de cette session ----------
@@ -16,7 +16,7 @@ export type Watched = { isLive: boolean; isTalk: boolean }
 const said: Watched = { isLive: false, isTalk: false }
 
 export async function isNoted($: any, file: string, field: 'sids' | 'talks'): Promise<boolean> {
-  const seen = await readJson($, `${yahDir()}/${file}`)
+  const seen = await readJson($, `${machineDir()}/${file}`)
   return typeof seen?.at === 'number' && (await $.clock.now()) - seen.at < WATCHED_STALE_MS && Array.isArray(seen[field]) && seen[field].includes(S.sid)
 }
 
@@ -29,7 +29,7 @@ export async function watchedHere($: any): Promise<Watched> {
 // pour cette session.
 let notedAt: number | undefined
 export async function isNewlyWatched($: any): Promise<boolean> {
-  const at = (await $.fs.stat(`${yahDir()}/${LIVE_FILE}`).catch(() => undefined))?.mtimeMs
+  const at = (await $.fs.stat(`${machineDir()}/${LIVE_FILE}`).catch(() => undefined))?.mtimeMs
   if (at === notedAt) return false
   notedAt = at
   const now = await watchedHere($)
@@ -40,7 +40,7 @@ export async function isNewlyWatched($: any): Promise<boolean> {
 export async function sayShown($: any, now: Watched) {
   for (const one of ['isLive', 'isTalk'] as const) {
     if (!now[one] && !said[one]) continue
-    const path = `${yahDir()}/regardees-vues/${S.sid}${ANSWERS[one]}`
+    const path = `${machineDir()}/regardees-vues/${S.sid}${ANSWERS[one]}`
     if (now[one]) await writeAtomic($, path, String(await $.clock.now()))
     else await $.fs.remove(path)
     said[one] = now[one]
