@@ -77,12 +77,12 @@ async function heldOf($: any, one: Header, body: { place: BandPlace } | undefine
   return elsewhere($, one, body.place)
 }
 
-// Le bandeau ne vaut pas la personne sur ce fil depuis cette machine (bandPlace) : pourquoi, et la page de ce fil, où
-// répondre ; undefined, ici.
+// Le bandeau ne vaut pas la personne sur ce fil depuis cette machine (bandPlace) : où répondre, à la page de ce fil ; undefined, ici.
 async function elsewhere($: any, one: Header, place: BandPlace): Promise<string | undefined> {
   if (!place.passedBy && place.machine === S.machine) return undefined
-  const gesture = one.kind === 'info' ? '« Lu » se clique' : 'réponds'
-  return `Envoyée depuis ta machine « ${place.passedBy ?? place.machine ?? '?'} » : ${gesture} ici › ${await threadPage($, one.id)}`
+  const isInfo = one.kind === 'info'
+  const from = place.passedBy ? `Passée depuis la machine ${place.passedBy}` : `${isInfo ? 'Écrite' : 'Posée'} depuis la machine ${place.machine ?? '?'}`
+  return `${from} : ${isInfo ? '« Lu »' : 'réponds'} sur ${await threadPage($, one.id)}`
 }
 
 const bandRank = (one: Header) => (one.kind !== 'demande' || isPutOff(one) ? 2 : isConfided(one) ? 1 : 0)
