@@ -1,5 +1,5 @@
 import { MACHINE, SHORT, SID, entries, isAlive, isWaiting, readEntry, registryEntries, saneRemote } from './registry'
-import { GROUP, TRANSVERSE, actorRows, adoptedGroups, followRenames, noteGroups, projectRow, relevePath, renamer } from './store'
+import { GROUP, TRANSVERSE, actorRows, adoptedGroups, followRenames, noteGroups, projectRow, relevePath, renamer, sourceOfReleve } from './store'
 import type { ActorRow, Feed, ProjectRow, Releve, Text } from './store'
 import { S } from './state'
 import type { Entry, Join, Place } from './state'
@@ -331,6 +331,7 @@ function useConfig(config: Config | null) {
     Y.hostname = undefined
   }
   Y.config = config
+  sourceOfReleve(config ? source() : undefined)
 }
 
 // ---------- Journal et alertes ----------
@@ -1325,7 +1326,7 @@ export async function mailPause($: any): Promise<{ since: number; by: string } |
 // ---------- Les réglages de la personne ----------
 // Elle les choisit sur le site ; yah les applique lui-même (les couleurs arrivent par urgency), sauf restMinutes : les
 // minutes après lesquelles une session est dite au repos, et infoWakes : une info ouvre-t-elle un tour (fils.ts) ? absente,
-// non. À côté d'elles, turnWakes (awaitsTurn) et site : l'adresse des pages de yah (sitePage). yah injoignable, ou d'avant cette route (404) : la dernière valeur lue reste.
+// non. À côté d'elles, organisation (registry.ts), turnWakes (awaitsTurn) et site : l'adresse des pages de yah (sitePage). yah injoignable, ou d'avant cette route (404) : la dernière valeur lue reste.
 
 // Une adresse seule, sans chemin ; http vers ce poste seulement.
 const SITE = /^(https:\/\/[A-Za-z0-9.-]+|http:\/\/(localhost|127\.0\.0\.1))(:\d{1,5})?$/
@@ -1339,15 +1340,15 @@ async function pullPreferences($: any, held: Held, now: number) {
   Y.preferencesAt = now
   if (reply.status === 404) return
   const { restMinutes, infoWakes = false } = reply.body?.rules ?? {}
-  const { site, turnWakes = false } = reply.body ?? {}
+  const { site, turnWakes = false, organisation: org = '' } = reply.body ?? {}
   const isSite = site === undefined || (typeof site === 'string' && SITE.test(site))
-  if (reply.status !== 200 || !Number.isSafeInteger(restMinutes) || restMinutes < 1 || typeof infoWakes !== 'boolean' || typeof turnWakes !== 'boolean' || !isSite) {
+  if (reply.status !== 200 || !Number.isSafeInteger(restMinutes) || restMinutes < 1 || typeof infoWakes !== 'boolean' || typeof turnWakes !== 'boolean' || typeof org !== 'string' || !isSite) {
     throw new Error(`GET /preferences : réponse inattendue (${reply.status}) : ${detailOf(reply)}`)
   }
-  await writeAtomic($, preferencesPath(), JSON.stringify({ source: source(), restMinutes, infoWakes, turnWakes, site }))
+  await writeAtomic($, preferencesPath(), JSON.stringify({ source: source(), restMinutes, infoWakes, turnWakes, site, organisation: org }))
 }
 
-async function readPreferences($: any): Promise<{ restMinutes?: unknown; infoWakes?: unknown; turnWakes?: unknown; site?: unknown }> {
+async function readPreferences($: any): Promise<{ restMinutes?: unknown; infoWakes?: unknown; turnWakes?: unknown; site?: unknown; organisation?: unknown }> {
   if (!Y.config) return {}
   const cache = await readJson($, preferencesPath())
   return cache?.source === source() ? cache : {}
@@ -1365,6 +1366,12 @@ export async function infoWakes($: any): Promise<boolean> {
 // Un message dans une demande ouverte ne réveille-t-il que son porteur (threads.ts, awaitsTurn) ? absent, non.
 export async function turnWakes($: any): Promise<boolean> {
   return (await readPreferences($)).turnWakes === true
+}
+
+// Le nom de l'organisation qui répond à cette connexion ; inconnu, ou une installation à une seule personne : absent.
+export async function organisation($: any): Promise<string | undefined> {
+  const kept = (await readPreferences($)).organisation
+  return typeof kept === 'string' && kept ? kept : undefined
 }
 
 // ---------- Ce qui attend la personne ----------

@@ -64,8 +64,14 @@ export function originOf(text: Text) {
 
 let cache = { mtimeMs: -1, releve: null as Releve | null, renamed: new Map<string, string>() }
 
+// Le serveur et la machine de la session (yah.ts, useConfig) : un cache relevé auprès d'un autre ne sert pas.
+let source: string | undefined
+export function sourceOfReleve(now: string | undefined) {
+  source = now
+}
+
 // Le cache tel que la session du bail l'a écrit en dernier ; null avant la première relève complète
-// (ou sans client).
+// (ou sans client), ou s'il vient d'une autre source que la sienne.
 export async function readReleve($: any): Promise<Releve | null> {
   if (!S.base) return null
   const stat = await $.fs.stat(relevePath()).catch(() => undefined)
@@ -76,7 +82,7 @@ export async function readReleve($: any): Promise<Releve | null> {
     const releve: Releve | null = raw && isReady(raw.texts) && isReady(raw.actors) && isReady(raw.projects) ? raw : null
     cache = { mtimeMs: stat.mtimeMs, releve, renamed: releve ? renamedOf(releve.actors.items) : new Map() }
   }
-  return cache.releve
+  return source && cache.releve && cache.releve.source !== source ? null : cache.releve
 }
 
 // ---------- Un rôle renommé ----------

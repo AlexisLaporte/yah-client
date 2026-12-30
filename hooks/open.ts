@@ -188,7 +188,7 @@ export async function openFresh($: any, last: Entry, now: number): Promise<strin
   if (holder) throw new NotOpened('held', `session neuve de « ${last.role} » déjà lancée, pas encore démarrée (${holder})`)
   const sid = isRetry ? last.sid : crypto.randomUUID()
   const command = [...account, 'claude', '--session-id', sid].map(quoted).join(' ')
-  const entry: Entry = { sid, name: undefined, role: last.role, group: last.group, cwd, profile, transcript: '', busy: false, at: now, mod: last.mod, plugin: last.plugin }
+  const entry: Entry = { sid, org: last.org, name: undefined, role: last.role, group: last.group, cwd, profile, transcript: '', busy: false, at: now, mod: last.mod, plugin: last.plugin }
   const { host, group } = await hostOf($, last)
   await writeAtomic($, entryPath(sid), JSON.stringify(entry))
   await writeAtomic($, wakeMarkPath(sid), String(now))

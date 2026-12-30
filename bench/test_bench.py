@@ -65,6 +65,10 @@ def test_attente(tmp_path):
     run("attente.mts", tmp_path)
 
 
+def test_organisations(tmp_path):
+    run("organisations.mts", tmp_path)
+
+
 def test_masque(tmp_path):
     run("masque.mts", tmp_path)
 

@@ -99,7 +99,7 @@ await run(async () => {
   let moves = 0
   const file = (rows: any[]) => {
     const path = at.base + '/yah/releve.json', feed = (items: any) => ({ since: 1, fullAt: 1, items })
-    fs.writeFileSync(path, JSON.stringify({ source: 'essai', texts: feed({}), projects: feed({}), actors: feed(Object.fromEntries(rows.map(one => [key(one.name), { manager: null, status: 'active', manages: false, formerNames: [], groupAt: 1, ...one }]))) }))
+    fs.writeFileSync(path, JSON.stringify({ source: 'http://127.0.0.1:9|ici', texts: feed({}), projects: feed({}), actors: feed(Object.fromEntries(rows.map(one => [key(one.name), { manager: null, status: 'active', manages: false, formerNames: [], groupAt: 1, ...one }]))) }))
     fs.utimesSync(path, 1_700_000_000 + ++moves, 1_700_000_000 + moves)
   }
   file([{ name: ME, group: 'atelier' }])
@@ -261,7 +261,7 @@ await run(async () => {
   // La session date son rôle : gardé à la reprise, au même rôle repris, neuf à un autre rôle ou sans date connue.
   const cards = (names: string[]) => {
     const path = at.base + '/yah/releve.json', feed = (items: any) => ({ since: 1, fullAt: 1, items })
-    fs.writeFileSync(path, JSON.stringify({ source: 'essai', projects: feed({ essai: { name: 'essai', status: 'active', folder: null } }), actors: feed(Object.fromEntries(names.map(one => [one, actor(one, 'essai', { manages: true, groupAt: 1 })]))),
+    fs.writeFileSync(path, JSON.stringify({ source: 'http://127.0.0.1:9|ici', projects: feed({ essai: { name: 'essai', status: 'active', folder: null } }), actors: feed(Object.fromEntries(names.map(one => [one, actor(one, 'essai', { manages: true, groupAt: 1 })]))),
       texts: feed(Object.fromEntries(names.map(one => [`card/${one}`, { kind: 'card', owner: one, version: 1, body: `# ${one}\nRôle : essai.` }]))) }))
     fs.utimesSync(path, 1_700_000_000 + ++moves, 1_700_000_000 + moves)
   }

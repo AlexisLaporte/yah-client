@@ -3,6 +3,7 @@ import type { Entry, Place } from './state'
 import { renamer } from './store'
 import { exec, key, readJson, since, writeAtomic } from './util'
 import { loadedMod } from './version'
+import { organisation } from './yah'
 
 // ---------- Registre ----------
 
@@ -97,10 +98,10 @@ function isClosing(sid: string, now: number) {
   return closing?.sid === sid && now - closing.at < CLOSING_MS
 }
 
-function entryNow(now: number, mod: string, last: LastTurn): Omit<Entry, 'at'> {
+function entryNow(now: number, mod: string, last: LastTurn, org: string | undefined): Omit<Entry, 'at'> {
   if (busyMark?.busy !== S.busy) busyMark = { busy: S.busy, at: now }
   return {
-    sid: S.sid, name: S.name, role: S.role, roleAt: S.roleAt, leftGroup: S.leftGroup, group: S.group, cwd: S.cwd,
+    sid: S.sid, org, name: S.name, role: S.role, roleAt: S.roleAt, leftGroup: S.leftGroup, group: S.group, cwd: S.cwd,
     profile: last.profile, transcript: S.transcript, term: S.term, busy: S.busy,
     ...waitingOf(),
     awaits: S.busy ? undefined : S.awaits,
@@ -138,7 +139,7 @@ export async function closeEntry($: any, now: number, mayStop = false) {
   if (!S.sid || S.isOneShot || !S.isStarted) return
   closing = { sid: S.sid, at: now }
   lastWritten = { text: '', at: 0 }
-  const entry: Entry = { ...entryNow(now, await loadedMod($), await lastTurn($, S.sid)), closedAt: now, at: now }
+  const entry: Entry = { ...entryNow(now, await loadedMod($), await lastTurn($, S.sid), await organisation($)), closedAt: now, at: now }
   const out = await exec($, ['setsid', '-f', 'sh', '-c', `exec >/dev/null 2>&1 </dev/null${CLOSE_SCRIPT}`, 'sh', entryPath(entry.sid), JSON.stringify(entry), String(S.pid), mayStop ? 'extinction' : ''])
   if (out.exitCode !== 0) throw new Error(`${entryPath(entry.sid)} : fermeture non notée (${out.stderr.trim()})`)
 }
@@ -156,7 +157,7 @@ export async function writeEntry($: any) {
   const last = await lastTurn($, sid)
   // Passée à une autre conversation pendant cette lecture : le battement suivant l'écrit.
   if (S.sid !== sid) return
-  const entry = entryNow(now, mod, last)
+  const entry = entryNow(now, mod, last, await organisation($))
   const text = JSON.stringify(entry)
   if (text === lastWritten.text && now - lastWritten.at < REFRESH_MS) return
   // Un autre processus vivant tient cet identifiant : son inscription reste la sienne.
@@ -205,7 +206,13 @@ export function lastOfRoles<T extends { entry: Entry }>(list: T[]): Map<string, 
   return last
 }
 
-// Toutes les inscriptions du registre. Au passage, archive celles fermées (ou perdues) depuis plus de
+// L'organisation d'une inscription si ce n'est pas la nôtre, sinon '' : celle qui n'en dit pas est de la première, et
+// tant que la nôtre n'est pas connue, rien n'est d'ailleurs. Une machine n'a aujourd'hui qu'une connexion.
+export function otherOrg(entry: Entry, mine: string | undefined): string {
+  return entry.org && mine && entry.org !== mine ? entry.org : ''
+}
+
+// Les inscriptions du registre, de notre organisation. Au passage, archive celles fermées (ou perdues) depuis plus de
 // ARCHIVE_MS, sauf la dernière session de chaque rôle.
 export async function registryEntries($: any, isFresh = false): Promise<Listed[]> {
   if (!isFresh && S.isInBeat && snapshot && snapshot.beat === S.beat) return snapshot.listed
@@ -245,7 +252,10 @@ async function readRegistry($: any): Promise<Listed[]> {
     if (known.entry?.sid) listed.push({ entry: underCurrentRole(known.entry, current), hasTranscript: known.hasTranscript, name: one.name })
   }
   for (const name of registry.keys()) if (!seen.has(name)) registry.delete(name)
-  const last = new Set(lastOfRoles(listed).values())
+  // La dernière session de chaque rôle reste, dans chaque organisation ; seules celles de la nôtre sont rendues.
+  const mine = await organisation($)
+  const last = new Set([...new Set(listed.map(one => otherOrg(one.entry, mine)))]
+    .flatMap(org => [...lastOfRoles(listed.filter(one => otherOrg(one.entry, mine) === org)).values()]))
   const kept: Listed[] = []
   for (const one of listed) {
     const { entry } = one
@@ -255,7 +265,7 @@ async function readRegistry($: any): Promise<Listed[]> {
       registry.delete(one.name)
       continue
     }
-    kept.push({ entry, hasTranscript: one.hasTranscript })
+    if (!otherOrg(entry, mine)) kept.push({ entry, hasTranscript: one.hasTranscript })
   }
   return kept
 }
@@ -275,12 +285,12 @@ export async function restoreLastOfRoles($: any): Promise<number> {
   const marker = `${archiveDir()}/${RESTORED}`
   if (!S.base || (await $.fs.exists(marker)) || !(await $.fs.exists(archiveDir()))) return 0
   const here = lastOfRoles(await registryEntries($))
-  const current = await renamer($)
+  const current = await renamer($), mine = await organisation($)
   const archived: { entry: Entry; name: string }[] = []
   for (const one of await $.fs.list(archiveDir())) {
     if (one.kind !== 'file' || !one.name.endsWith('.json')) continue
     const entry: Entry | undefined = await readJson($, `${archiveDir()}/${one.name}`)
-    if (entry?.sid && entry.role) archived.push({ entry: underCurrentRole(entry, current), name: one.name })
+    if (entry?.sid && entry.role && !otherOrg(entry, mine)) archived.push({ entry: underCurrentRole(entry, current), name: one.name })
   }
   let moved = 0
   for (const [role, one] of lastOfRoles(archived)) {

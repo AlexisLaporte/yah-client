@@ -40,6 +40,8 @@ export type Entry = {
   turnAt?: number
   // Son dernier tour a été refusé par Claude (abonnement, limite, connexion…) : quand, et la raison, dans le mot du moteur.
   refusal?: Refusal
+  // Le nom de l'organisation de sa connexion à yah ; absent : la première de la machine (registry.ts, isElsewhere).
+  org?: string
   // Lancée en arrière-plan (claude --bg) : pas d'onglet, « claude attach » pour la voir.
   isBackground?: boolean
   // Le processus Claude Code qui la tient : une conversation peut garder son identifiant

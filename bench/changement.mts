@@ -9,7 +9,7 @@ const at = poste(process.env.BENCH_HOME!, 'ici', (method, path) => (method === '
 const GROUPS: Record<string, string | null> = { 'essai dev': 'atelier', 'essai ops': 'atelier', 'jardin dev': 'jardin', veilleur: null }
 const feed = (items: any) => ({ since: 1, fullAt: 1, items }), names = Object.keys(GROUPS)
 fs.writeFileSync(at.base + '/yah/adopted.json', JSON.stringify({ groups: ['atelier', 'jardin'] }))
-fs.writeFileSync(at.base + '/yah/releve.json', JSON.stringify({ source: 'essai',
+fs.writeFileSync(at.base + '/yah/releve.json', JSON.stringify({ source: 'http://127.0.0.1:9|ici',
   projects: feed(Object.fromEntries(['atelier', 'jardin'].map(name => [name, { name, status: 'active', folder: null }]))),
   actors: feed(Object.fromEntries(names.map(name => [name, { name, group: GROUPS[name], manager: null, status: 'active', manages: true, formerNames: [], groupAt: 1 }]))),
   texts: feed(Object.fromEntries(names.map(name => [`card/${name}`, { kind: 'card', owner: name, version: 1, body: `# ${name}\nRôle : essai.` }]))) }))

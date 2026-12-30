@@ -110,6 +110,8 @@ Everything is kept under `~/.local/state/claude-pool/`: one entry per session (`
 
 ## For other tools
 
+Each entry of the registry names the yah organisation of its session (`org`, the name `GET /preferences` gives; absent: the first one of the machine). Publication, wake, archiving and the search for a role held twice only take the sessions of their own organisation, and the collected cards and roles (`yah/releve.json`) are read only when they come from the server and machine the session talks to. A machine has one connection today.
+
 [`bin/sessions`](bin/sessions) reads the registry for a tool such as a session manager: `sessions list` prints the open sessions in JSON (role, name, group, folder, process, state: working, waiting for the person, or idle, and the tmux session holding it); `sessions stop <role>` stops an idle session cleanly, through the terminal adapter, and refuses one that is working, asking a question: what reaches it meanwhile waits in yah. Its conversation stays to be resumed. Each entry names the plugin that wrote it (`plugin`: `yah`; absent, the former name `collab`), so that the sessions still running under the former name can be counted.
 
 ## Two machines
