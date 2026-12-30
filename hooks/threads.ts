@@ -192,17 +192,25 @@ export function wakeOrder(a: Header, b: Header): number {
 // never : une info, ou une demande qu'il ne fait que suivre ; au prochain tour.
 // undefined : l'en-tête ne dit pas l'auteur de chaque message non lu, et l'un d'eux peut être de la personne ; isHers le dit.
 export type Press = 'now' | 'soon' | 'later' | 'never'
-export function pressOf(one: Header, actor: string, isHers?: boolean): Press | undefined {
+export function pressOf(one: Header, actor: string, isHers?: boolean, isTurnOnly = false): Press | undefined {
   const wanted = key(actor)
   const { upTo = 0, unread = 0 } = readerOf(one, wanted) ?? {}
   const isOwnLast = same(lastAuthor(one), wanted)
   const isOpeningNew = one.id > upTo && !same(one.author, wanted)
   const isLastNew = (one.last?.id ?? 0) > Math.max(upTo, one.id) && !isOwnLast
   if (isHers || (isOpeningNew && one.author === PERSON) || (isLastNew && lastAuthor(one) === PERSON)) return 'now'
-  const press = pressOfKind(one, wanted, isOwnLast)
+  const press = isTurnOnly && awaitsTurn(one, wanted) ? 'never' : pressOfKind(one, wanted, isOwnLast)
   if (press === 'now' || press === 'soon' || isHers === false) return press
   const hidden = unread - Number(isOpeningNew) - Number(isLastNew)
   return hidden > 0 && one.readers.some(reader => reader.actor === PERSON) ? undefined : press
+}
+
+// Réglage turnWakes de yah : dans une demande ouverte, un message ne réveille que celui qui la porte. Pour son auteur, il
+// attend son prochain tour, même P1 ou bloquante ; la personne qui écrit, et une clôture, réveillent toujours.
+export function awaitsTurn(one: Header, actor: string): boolean {
+  const wanted = key(actor)
+  return one.kind === 'demande' && one.status === 'ouverte' && same(one.author, wanted) && !same(one.assignee, wanted)
+    && one.last?.kind === 'message' && lastAuthor(one) !== PERSON && !isRecall(one) && !isStepsNote(one)
 }
 
 function pressOfKind(one: Header, wanted: string, isOwnLast: boolean): Press {
@@ -219,7 +227,7 @@ function pressOfKind(one: Header, wanted: string, isOwnLast: boolean): Press {
 // tard » quand la personne vient d'y écrire, une demande sans file (un yah plus ancien), ou un message (ou une clôture) non
 // lu sur l'une de ses demandes chez un autre (J'attends), attendu ou non ; jamais une info, ni une relance, qui s'adresse à
 // une session ouverte. Rend le fil qui passe en tête, ou undefined.
-export function wakeCause(actor: string, headers: Iterable<Header>): Header | undefined {
+export function wakeCause(actor: string, headers: Iterable<Header>, isTurnOnly = false): Header | undefined {
   const wanted = key(actor)
   const causes: Header[] = []
   for (const one of headers) {
@@ -228,7 +236,11 @@ export function wakeCause(actor: string, headers: Iterable<Header>): Header | un
     const isUnread = unreadBy(one, wanted) > 0
     const isUnreadHere = one.status === 'ouverte' && isUnread && !isOnlyNudged(one, wanted) && (one.queue !== 'later' || lastAuthor(one) === PERSON)
     if (isCarrier && (isUnsorted(one) || isUnreadHere)) causes.push(one)
-    else if (same(one.author, wanted) && !isCarrier && isUnread) causes.push(one)
+    else if (same(one.author, wanted) && !isCarrier && isUnread) {
+      // Plusieurs messages non lus : l'en-tête ne dit pas si l'un d'eux est de la personne, alors il réveille.
+      const isQuiet = isTurnOnly && awaitsTurn(one, wanted) && (unreadBy(one, wanted) === 1 || !one.readers.some(reader => reader.actor === PERSON))
+      if (!isQuiet) causes.push(one)
+    }
   }
   return causes.sort(wakeOrder)[0]
 }

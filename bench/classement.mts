@@ -246,6 +246,17 @@ check('annonce : aussi pour une demande tapée, sans appel à yah', (await fils.
   const born = { id: 1, kind: 'message', author: 'moi', channel: 'session', machine: 'ici' }
   const placeOf = (rest: any[], more: any = {}) => threadsMod.bandPlace({ id: 1, assignee: 'personne', messages: [born, ...rest], ...more })
   const by = (more: any) => ({ id: 2, kind: 'passee', author: 'moi', channel: 'session', machine: 'ailleurs', detail: { to: 'personne' }, ...more })
+  const asked = { id: 1, kind: 'demande', status: 'ouverte', author: 'moi', assignee: 'autre', blocking: true, priority: 'P1', at: 1,
+    last: { id: 5, kind: 'message', author: 'autre' }, readers: [{ actor: 'moi', upTo: 4, unread: 1 }] }
+  const press = (one: any, on: boolean) => threadsMod.pressOf(one, 'moi', undefined, on)
+  const woken = (one: any, on: boolean) => !!threadsMod.wakeCause('moi', [one], on)
+  check('réveil, réglage éteint : une réponse sur ma demande bloquante presse et rouvre', press(asked, false) === 'now' && woken(asked, false))
+  check('réveil, réglage allumé : elle attend mon prochain tour', press(asked, true) === 'never' && !woken(asked, true))
+  const closed = { ...asked, status: 'faite', last: { id: 5, kind: 'faite', author: 'autre' } }
+  check('réveil, réglage allumé : une clôture réveille toujours', press(closed, true) === 'now' && woken(closed, true))
+  const hers = { ...asked, last: { id: 5, kind: 'message', author: 'personne' } }
+  check('réveil, réglage allumé : la personne qui écrit réveille toujours', press(hers, true) === 'now' && woken(hers, true))
+  check('réveil, réglage allumé : le porteur est réveillé comme avant', threadsMod.pressOf({ ...asked, author: 'autre', assignee: 'moi' }, 'moi', undefined, true) === 'now')
   check('bandeau : sans passage, la machine qui a ouvert le fil', placeOf([]).machine === 'ici' && !placeOf([]).isPassed)
   check('bandeau : passée à la personne d\'une autre machine, il vaut là-bas', placeOf([by({})]).machine === 'ailleurs' && placeOf([by({})]).isPassed)
   check('bandeau : le dernier passage l\'emporte', placeOf([by({}), by({ id: 3, machine: 'ici' })]).machine === 'ici')

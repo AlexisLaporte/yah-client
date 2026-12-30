@@ -1325,7 +1325,7 @@ export async function mailPause($: any): Promise<{ since: number; by: string } |
 // ---------- Les réglages de la personne ----------
 // Elle les choisit sur le site ; yah les applique lui-même (les couleurs arrivent par urgency), sauf restMinutes : les
 // minutes après lesquelles une session est dite au repos, et infoWakes : une info ouvre-t-elle un tour (fils.ts) ? absente,
-// non. À côté d'elles, site : l'adresse des pages de yah (sitePage). yah injoignable, ou d'avant cette route (404) : la dernière valeur lue reste.
+// non. À côté d'elles, turnWakes (awaitsTurn) et site : l'adresse des pages de yah (sitePage). yah injoignable, ou d'avant cette route (404) : la dernière valeur lue reste.
 
 // Une adresse seule, sans chemin ; http vers ce poste seulement.
 const SITE = /^(https:\/\/[A-Za-z0-9.-]+|http:\/\/(localhost|127\.0\.0\.1))(:\d{1,5})?$/
@@ -1339,15 +1339,15 @@ async function pullPreferences($: any, held: Held, now: number) {
   Y.preferencesAt = now
   if (reply.status === 404) return
   const { restMinutes, infoWakes = false } = reply.body?.rules ?? {}
-  const site = reply.body?.site
+  const { site, turnWakes = false } = reply.body ?? {}
   const isSite = site === undefined || (typeof site === 'string' && SITE.test(site))
-  if (reply.status !== 200 || !Number.isSafeInteger(restMinutes) || restMinutes < 1 || typeof infoWakes !== 'boolean' || !isSite) {
+  if (reply.status !== 200 || !Number.isSafeInteger(restMinutes) || restMinutes < 1 || typeof infoWakes !== 'boolean' || typeof turnWakes !== 'boolean' || !isSite) {
     throw new Error(`GET /preferences : réponse inattendue (${reply.status}) : ${detailOf(reply)}`)
   }
-  await writeAtomic($, preferencesPath(), JSON.stringify({ source: source(), restMinutes, infoWakes, site }))
+  await writeAtomic($, preferencesPath(), JSON.stringify({ source: source(), restMinutes, infoWakes, turnWakes, site }))
 }
 
-async function readPreferences($: any): Promise<{ restMinutes?: unknown; infoWakes?: unknown; site?: unknown }> {
+async function readPreferences($: any): Promise<{ restMinutes?: unknown; infoWakes?: unknown; turnWakes?: unknown; site?: unknown }> {
   if (!Y.config) return {}
   const cache = await readJson($, preferencesPath())
   return cache?.source === source() ? cache : {}
@@ -1360,6 +1360,11 @@ export async function restMinutes($: any): Promise<number> {
 
 export async function infoWakes($: any): Promise<boolean> {
   return (await readPreferences($)).infoWakes === true
+}
+
+// Un message dans une demande ouverte ne réveille-t-il que son porteur (threads.ts, awaitsTurn) ? absent, non.
+export async function turnWakes($: any): Promise<boolean> {
+  return (await readPreferences($)).turnWakes === true
 }
 
 // ---------- Ce qui attend la personne ----------

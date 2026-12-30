@@ -207,10 +207,12 @@ await run(async () => {
 
   // La relève du réglage.
   const kept = () => JSON.parse(fs.readFileSync(at.base + '/yah/reglages.json', 'utf8')).infoWakes
+  const turnKept = () => JSON.parse(fs.readFileSync(at.base + '/yah/reglages.json', 'utf8')).turnWakes
   fs.rmSync(at.base + '/yah/fils.json')
   for (const [label, given, wanted] of [['vrai', { infoWakes: true }, true], ['faux', { infoWakes: false }, false], ['absent', {}, false]] as const) {
     rules = given; clock.late += 6 * 60_000; await at.pull(me.one)
     check(`GET /preferences, infoWakes ${label}`, kept() === wanted, kept())
+    check(`GET /preferences, turnWakes absent avec infoWakes ${label} : faux`, turnKept() === false, turnKept())
   }
   wakes(true); isOld = true; clock.late += 6 * 60_000; await at.pull(me.one)
   check('un yah sans cette route : la valeur gardée reste, sans erreur', kept() === true && !/preferences/.test(at.errors()), at.errors())

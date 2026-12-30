@@ -10,7 +10,7 @@ import { renamer } from './store'
 import { wakeCause, wakeOrder } from './threads'
 import type { Header } from './threads'
 import { exec, key, readJson, writeAtomic } from './util'
-import { askedOpenings, logLine, logOnce, refuseOpening, takeOpening, threadHeaders, yahRemoteEntries } from './yah'
+import { askedOpenings, logLine, logOnce, refuseOpening, takeOpening, threadHeaders, yahRemoteEntries, turnWakes } from './yah'
 
 // ---------- Réveil (yah, docs/modele.md, « Remise et réveil ») ----------
 // Une session arrêtée est rouverte par sa machine, jamais par l'expéditeur : pour du non-lu
@@ -110,7 +110,7 @@ async function checkWoken($: any, now: number, current: (role: string) => string
     const turns = listed.map(({ entry }) => entry).filter(entry => entry.role && key(entry.role) === key(current(role)) && (entry.turnAt ?? 0) >= one.at)
     if (turns.length) {
       const refused = turns.every(entry => entry.refusal) ? turns[0] : undefined
-      const cause = refused && wakeCause(current(role), headers)
+      const cause = refused && wakeCause(current(role), headers, await turnWakes($))
       // Le tour court encore : sa fin dira s'il a été refusé.
       if (turns.some(entry => entry.busy && !entry.refusal && isAlive(entry, now))) left[role] = one
       else if (refused && cause?.id === one.thread) {
@@ -173,7 +173,7 @@ async function isWithoutTranscript($: any, { entry, hasTranscript }: Listed): Pr
 // est ici et fermée, aucune n'est ouverte ailleurs, aucune ne l'a quitté depuis (departs.ts), et un fil le demande. La dernière session fait foi : sans
 // transcript, une session neuve prend le rôle, jamais une session plus ancienne du rôle.
 async function candidates($: any, now: number, last: Last, woken: Record<string, string>, refused: Record<string, Refused>, failures: Record<string, Failure>): Promise<{ list: Candidate[]; causes: Record<string, string> }> {
-  const headers = await threadHeaders($)
+  const headers = await threadHeaders($), isTurnOnly = await turnWakes($)
   const list: Candidate[] = []
   const causes: Record<string, string> = {}
   let departures: Awaited<ReturnType<typeof lastDepartures>> | undefined
@@ -181,7 +181,7 @@ async function candidates($: any, now: number, last: Last, woken: Record<string,
     const { entry, isHere } = listed
     if (!isHere) continue
     if (await archivedOf($, entry)) continue
-    const cause = wakeCause(entry.role!, headers)
+    const cause = wakeCause(entry.role!, headers, isTurnOnly)
     if (!cause) continue
     const mark = markOf(cause)
     causes[role] = mark

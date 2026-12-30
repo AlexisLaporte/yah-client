@@ -1,10 +1,10 @@
 import { atom, read, update } from 'claude-code'
 import { S } from './state'
 import { closedText, isClosedStep, isStepsNote } from './steps'
-import { isGivenBack, isHandedBack, isNudge, isOnlyNudged, isPutOff, isRecall, lastAuthor, newsOf, pressOf, readerOf, wakeCause } from './threads'
+import { awaitsTurn, isGivenBack, isHandedBack, isNudge, isOnlyNudged, isPutOff, isRecall, lastAuthor, newsOf, pressOf, readerOf, wakeCause } from './threads'
 import { shortDay } from './urgency'
 import type { Header, Press } from './threads'
-import { PERSON, infoWakes, threadHeaders, yahThreads } from './yah'
+import { PERSON, infoWakes, turnWakes, threadHeaders, yahThreads } from './yah'
 import { NAME_MAX, SUBJECT_MAX, key, oneLine } from './util'
 
 // ---------- Les fils dans la session ----------
@@ -88,13 +88,14 @@ async function askWhoWrote($: any, unsure: Header[], role: string) {
 // Ce que vaut chaque fil nouveau (threads.ts, pressOf). isAsking : yah peut être interrogé ; sinon, ce qui reste à savoir est
 // undefined. Le réglage infoWakes de la personne (yah) fait ouvrir un tour à tous.
 async function pressesOf($: any, fresh: Header[], role: string, isAsking: boolean): Promise<Map<number, Press | undefined>> {
-  const isWaking = await infoWakes($)
-  const unsure = fresh.filter(one => pressOf(one, role) === undefined)
+  const isWaking = await infoWakes($), isTurnOnly = await turnWakes($)
+  const unsure = fresh.filter(one => pressOf(one, role, undefined, isTurnOnly) === undefined)
   const isKnown = !isAsking || !unsure.length || (await askWhoWrote($, unsure, role).then(() => true, () => false))
   return new Map(fresh.map(one => {
     const known = byPerson.get(one.id)
-    const press = pressOf(one, role, known?.last === lastId(one) ? known.isHers : undefined) ?? (isKnown ? undefined : 'now')
-    return [one.id, isWaking && (press === 'later' || press === 'never') ? 'soon' : press] as const
+    const press = pressOf(one, role, known?.last === lastId(one) ? known.isHers : undefined, isTurnOnly) ?? (isKnown ? undefined : 'now')
+    const isWoken = isWaking && (press === 'later' || press === 'never') && !(isTurnOnly && awaitsTurn(one, role))
+    return [one.id, isWoken ? 'soon' : press] as const
   }))
 }
 
@@ -186,7 +187,7 @@ export async function newsLine($: any, how: 'opening' | 'joined' = 'opening', op
   const presses = await pressesOf($, moved, role, how === 'opening')
   const now = await $.clock.now()
   const isRipe = moved.some(one => now - since.get(one.id)! >= (HOLD_MS[presses.get(one.id) ?? 'never'] ?? Infinity))
-    || (openedAt !== undefined && !!wakeCause(role, moved.filter(one => (one.last?.at ?? one.at) <= openedAt)))
+    || (openedAt !== undefined && !!wakeCause(role, moved.filter(one => (one.last?.at ?? one.at) <= openedAt), await turnWakes($)))
   const isQuiet = (one: Header) => ['later', 'never'].includes(presses.get(one.id) ?? '')
   const fresh = how === 'joined' ? moved.filter(isQuiet) : isRipe ? moved : []
   if (!fresh.length) return undefined
