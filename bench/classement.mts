@@ -244,11 +244,15 @@ check('annonce : aussi pour une demande tapée, sans appel à yah', (await fils.
 {
   const threadsMod = await import(M + '/threads')
   const born = { id: 1, kind: 'message', author: 'moi', channel: 'session', machine: 'ici' }
-  const placeOf = (...rest: any[]) => threadsMod.bandPlace({ id: 1, assignee: 'personne', messages: [born, ...rest] })
-  const by = (more: any) => ({ id: 2, kind: 'passee', author: 'moi', channel: 'session', machine: 'ici', ...more })
-  check('bandeau : passée d\'ici, il vaut ici', !placeOf(by({})).passedBy)
-  check('bandeau : la réponse de la personne par la page ne le ferme pas', !placeOf(by({ author: 'personne', channel: 'page', machine: null }), by({ id: 3 })).passedBy)
-  check('bandeau : passée par une autre machine, même à un rôle : la page', placeOf(by({ machine: 'ailleurs', detail: { to: 'autre' } }), by({ id: 3 })).passedBy === 'ailleurs')
+  const placeOf = (rest: any[], more: any = {}) => threadsMod.bandPlace({ id: 1, assignee: 'personne', messages: [born, ...rest], ...more })
+  const by = (more: any) => ({ id: 2, kind: 'passee', author: 'moi', channel: 'session', machine: 'ailleurs', detail: { to: 'personne' }, ...more })
+  check('bandeau : sans passage, la machine qui a ouvert le fil', placeOf([]).machine === 'ici' && !placeOf([]).isPassed)
+  check('bandeau : passée à la personne d\'une autre machine, il vaut là-bas', placeOf([by({})]).machine === 'ailleurs' && placeOf([by({})]).isPassed)
+  check('bandeau : le dernier passage l\'emporte', placeOf([by({}), by({ id: 3, machine: 'ici' })]).machine === 'ici')
+  check('bandeau : la réponse de la personne ou un passage par la page ne comptent pas', placeOf([by({ author: 'personne' }), by({ id: 3, channel: 'page' })]).machine === 'ici')
+  check('bandeau : un passage entre deux rôles ne compte pas', placeOf([by({ detail: { to: 'autre' } })]).machine === 'ici')
+  check('bandeau : à deux, au tour de l\'agent, il vaut là où il lui a donné la demande', placeOf([by({})], { assignee: 'moi', partner: 'personne' }).machine === 'ailleurs')
+  check('bandeau : une demande qu\'elle ne porte plus ne suit pas les passages', placeOf([by({})], { assignee: 'moi' }).machine === 'ici')
 }
 
 const { goPrompt } = await import(M + '/go')

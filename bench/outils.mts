@@ -225,7 +225,8 @@ try {
   h = await thread(d0)
   const fromHere = await as(ROLE, 'POST', `/threads/${d0}/close`, { status: 'faite', result: 'x', upTo: h.last.id }, { channel: 'bandeau', version: h.version })
   const fromThere = await as(ROLE, 'POST', `/threads/${d0}/close`, { status: 'faite', result: 'Oui, d\'accord.', upTo: h.last.id }, { channel: 'bandeau', version: h.version, machine: OTHER })
-  check('yah : même règle, le bandeau est refusé des deux machines (403)', fromHere.status === 403 && fromThere.status === 403, { fromHere, fromThere })
+  check('yah : même règle, refusé d\'ici (403), accepté de la machine qui l\'a passée', fromHere.status === 403 && fromThere.status === 200, { fromHere, fromThere })
+  await outils.sendTool($, { action: 'read', id: d0 })
 
   // ---------- send : une demande à essai cto, qu'il range et clôt ----------
   const dId = num(await outils.sendTool($, { to: CTO, kind: 'demande', subject: 'Tester la bascule', message: 'Peux-tu ?', blocking: true, priority: 'P1' }))

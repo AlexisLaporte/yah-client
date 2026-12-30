@@ -233,15 +233,16 @@ export function wakeCause(actor: string, headers: Iterable<Header>): Header | un
   return causes.sort(wakeOrder)[0]
 }
 
-// Où le bandeau vaut la personne sur ce fil, comme yah le veut : la machine de la session qui l'a ouvert, tant qu'aucune
-// autre ne l'a passé, à qui que ce soit (passedBy : la première qui l'a fait) ; ailleurs, la page /boite. Ce que la personne
-// a passé elle-même sur sa page (à deux, sa réponse rend le tour) ne compte pas : aucune machine n'y a touché.
-export type BandPlace = { machine: string | null; passedBy?: string }
+// Où le bandeau vaut la personne sur ce fil, comme yah le veut : la machine de la dernière session qui lui a adressé la
+// demande (qu'elle la porte, ou à deux), à défaut celle qui a ouvert le fil ; ailleurs, la page /boite. Ce que la personne
+// a passé elle-même, ou depuis une page, ne compte pas. isPassed : cette machine vient d'un passage, pas de l'ouverture.
+export type BandPlace = { machine: string | null; isPassed?: true }
 
 export function bandPlace(thread: Thread): BandPlace {
-  const machine = thread.messages.find(one => one.id === thread.id)?.machine ?? null
-  const passer = thread.messages.find(one => one.kind === 'passee' && one.machine !== machine && !(one.author === PERSON && one.channel === 'page'))
-  return passer ? { machine, passedBy: passer.machine ?? '?' } : { machine }
+  const isTheirs = thread.assignee === PERSON || (!!thread.partner && key(thread.partner) === PERSON)
+  const speaking = thread.messages.filter(one => one.id === thread.id || (isTheirs && one.kind === 'passee'
+    && (one.detail as { to?: unknown } | null)?.to === PERSON && one.author !== PERSON && one.channel !== 'page')).at(-1)
+  return { machine: speaking?.machine ?? null, ...(speaking && speaking.id !== thread.id ? { isPassed: true as const } : {}) }
 }
 
 // À deux : l'humain a répondu, le tour revient à l'agent.

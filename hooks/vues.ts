@@ -79,9 +79,9 @@ async function heldOf($: any, one: Header, body: { place: BandPlace } | undefine
 
 // Le bandeau ne vaut pas la personne sur ce fil depuis cette machine (bandPlace) : où répondre, à la page de ce fil ; undefined, ici.
 async function elsewhere($: any, one: Header, place: BandPlace): Promise<string | undefined> {
-  if (!place.passedBy && place.machine === S.machine) return undefined
+  if (place.machine === S.machine) return undefined
   const isInfo = one.kind === 'info'
-  const from = place.passedBy ? `Passée depuis la machine ${place.passedBy}` : `${isInfo ? 'Écrite' : 'Posée'} depuis la machine ${place.machine ?? '?'}`
+  const from = `${place.isPassed ? 'Passée' : isInfo ? 'Écrite' : 'Posée'} depuis la machine ${place.machine ?? '?'}`
   return `${from} : ${isInfo ? '« Lu »' : 'réponds'} sur ${await threadPage($, one.id)}`
 }
 
