@@ -202,6 +202,9 @@ async function afterGesture($: any, one: BandGesture, after: Header | void) {
     .catch((err: any) => $.ui.toast(`Réponse non transmise à la session (elle est dans yah) : ${err?.message ?? err}`)))
 }
 
+// Ce que dit un yah sans la route : sa porte des machines, ou l'application ; un fil inconnu dit autre chose.
+const NO_ROUTE = /(aucune route de machine à cette adresse|Not Found)$/
+
 // Ce qu'il advient d'un geste : parti, gardé faute de réponse, ou gardé parce que ce yah ne connaît pas encore
 // la route (« rendre » ou « ranger », un serveur plus ancien).
 type Sent = 'sent' | 'unanswered' | 'unknown'
@@ -217,7 +220,7 @@ async function trySend($: any, one: BandGesture): Promise<Sent> {
       await keepGesture($, one)
       return 'unanswered'
     }
-    if ((one.gesture === 'hand' || one.gesture === 'putoff') && err instanceof ThreadRefused && err.status === 404 && err.message.endsWith('Not Found')) {
+    if ((one.gesture === 'hand' || one.gesture === 'putoff') && err instanceof ThreadRefused && err.status === 404 && NO_ROUTE.test(err.message)) {
       await keepGesture($, one)
       return 'unknown'
     }

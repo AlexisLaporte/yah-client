@@ -639,7 +639,7 @@ try {
     await outils.taskTool($, { action: 'update', id: kept, turn: 'personne', result: 'À toi.' })
     await inBand(kept)
     const usual = $.http.fetch
-    $.http.fetch = async (url: string, o: any) => url.endsWith('/hand-over') ? { status: 404, text: '{"detail":"Not Found"}' } : usual.call($.http, url, o)
+    $.http.fetch = async (url: string, o: any) => url.endsWith('/hand-over') ? { status: 404, text: '{"detail":"aucune route de machine à cette adresse"}' } : usual.call($.http, url, o)
     const older = await refusal(() => vues.bandAct($, kept, undefined, false, true))
     await inBand(kept)
     check('un yah sans la route : geste gardé, montré en attente, rien de refusé', !older && !!T.band.find((x: any) => x.id === kept)?.held, { older, band: T.band.find((x: any) => x.id === kept) })
