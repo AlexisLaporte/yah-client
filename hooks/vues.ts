@@ -6,7 +6,7 @@ import type { Task, TaskStatus } from './state'
 import { bandPlace, isGivenBack, isPutOff, isToRead, viewsOf } from './threads'
 import type { BandPlace, Header, Message, Thread } from './threads'
 import { NAME_MAX, SUBJECT_MAX, WAITING_MAX, clip, oneLine } from './util'
-import { PERSON, ThreadRefused, alert, boitePage, closeThread, handOverThread, putOffThread, isUnanswered, reflect, unreflect, logOnce, mailPause, threadHeaders, writeThread, yahThreadRead, yahThreads } from './yah'
+import { PERSON, ThreadRefused, alert, closeThread, handOverThread, putOffThread, isUnanswered, reflect, unreflect, logOnce, mailPause, threadHeaders, threadPage, writeThread, yahThreadRead, yahThreads } from './yah'
 
 // ---------- Les fils à l'écran ----------
 // L'affichage du mod (bandeau, vue d'ensemble, panneau des tâches) lit des tâches (state.ts, Task).
@@ -74,15 +74,15 @@ function putOffOf(now: number, due: string | null) {
 async function heldOf($: any, one: Header, body: { place: BandPlace } | undefined, waiting: BandGesture | undefined): Promise<string | undefined> {
   if (waiting) return `Ta réponse « ${clip(waiting.said, 80)} » n'est pas encore partie : yah ne répond pas. Elle repart seule.`
   if (!body) return 'Texte en cours de relève : un instant.'
-  return elsewhere($, body.place, one.kind === 'info')
+  return elsewhere($, one, body.place)
 }
 
-// Le bandeau ne vaut pas la personne sur ce fil depuis cette machine (bandPlace) : où répondre ; undefined, ici.
-async function elsewhere($: any, place: BandPlace, isInfo: boolean): Promise<string | undefined> {
+// Le bandeau ne vaut pas la personne sur ce fil depuis cette machine (bandPlace) : pourquoi, et la page de ce fil, où
+// répondre ; undefined, ici.
+async function elsewhere($: any, one: Header, place: BandPlace): Promise<string | undefined> {
   if (!place.passedBy && place.machine === S.machine) return undefined
-  const gesture = isInfo ? '« Lu »' : 'réponds'
-  const from = place.passedBy ? `Passée depuis la machine ${place.passedBy}` : `${isInfo ? 'Écrite' : 'Posée'} depuis la machine ${place.machine ?? '?'}`
-  return `${from} : ${gesture} sur ${await boitePage($)}.`
+  const gesture = one.kind === 'info' ? '« Lu » se clique' : 'réponds'
+  return `Envoyée depuis ta machine « ${place.passedBy ?? place.machine ?? '?'} » : ${gesture} ici › ${await threadPage($, one.id)}`
 }
 
 const bandRank = (one: Header) => (one.kind !== 'demande' || isPutOff(one) ? 2 : isConfided(one) ? 1 : 0)
@@ -256,7 +256,7 @@ export async function bandAct($: any, id: number, answer: string | undefined, is
   // Le texte montré, et le dernier message qu'il couvre : la réponse ne couvre que lui.
   const body = bodies.get(id)
   if (!body) throw new Error(`Le texte du ${shortNumber(id)} n'est pas encore relevé : réessaie dans un instant.`)
-  const refused = await elsewhere($, body.place, header.kind === 'info')
+  const refused = await elsewhere($, header, body.place)
   if (refused) throw new Error(refused)
   if ((await read($, pendingBand)).some(one => one.id === id)) throw new Error(`Ta réponse au ${shortNumber(id)} attend encore yah : elle repart seule.`)
   if (header.partner && answer === NO_ANSWER) throw new Error(`Une demande à deux ne s'écarte pas d'ici : réponds, ou « 8. ${DONE} » pour la clore.`)

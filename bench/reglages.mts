@@ -97,8 +97,8 @@ check('yah revenu : 5', (await pull(6)) === 1 && (await rest()) === 5, await res
 
 // ---------- L'adresse des pages, donnée par yah ----------
 const own = JSON.parse(fs.readFileSync(B + '/.config/yah/client.json', 'utf8')).url
-const pages = async () => [await yah.boitePage($), await yah.historyPage($, 412)].join(' ')
-const linksOn = (site: string) => `${site}/boite ${site}/historique?voir=tout&q=412`
+const pages = async () => [await yah.threadPage($, 412), await yah.historyPage($, 412)].join(' ')
+const linksOn = (site: string) => `${site}/boite/412 ${site}/historique?voir=tout&q=412`
 const give = async (site: unknown) => { answer = { status: 200, body: { version: 6, rules: { restMinutes: 5 }, site } }; await pull(6) }
 check('yah ne la donne pas : celle des machines', (await pages()) === linksOn(own), await pages())
 await give('https://moi.exemple.org')

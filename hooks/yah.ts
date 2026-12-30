@@ -1288,9 +1288,9 @@ async function sitePage($: any, path: string): Promise<string> {
   return `${typeof site === 'string' ? site : Y.config.url.replace(/\/+$/, '')}${path}`
 }
 
-// La page /boite, où la personne répond de partout.
-export function boitePage($: any): Promise<string> {
-  return sitePage($, '/boite')
+// La page d'un fil sur /boite, où la personne répond de partout.
+export function threadPage($: any, id: number): Promise<string> {
+  return sitePage($, `/boite/${id}`)
 }
 
 // Un échange entier sur la page /historique, trouvé par son numéro.

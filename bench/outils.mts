@@ -221,7 +221,7 @@ try {
   check('essai cto la passe à la personne depuis l\'autre machine', passed.status === 200, passed)
   await pull(); await vues.fetchBandBodies($)
   const here = await refusal(() => vues.bandAct($, d0, 'Oui'))
-  check('bandeau : refusé ici, la demande a été passée depuis l\'autre machine', here.includes(`machine ${OTHER}`), here)
+  check('bandeau : refusé ici, la demande a été passée depuis l\'autre machine', here.includes(`machine « ${OTHER} » : réponds ici › `) && here.endsWith(`/boite/${d0}`), here)
   h = await thread(d0)
   const fromHere = await as(ROLE, 'POST', `/threads/${d0}/close`, { status: 'faite', result: 'x', upTo: h.last.id }, { channel: 'bandeau', version: h.version })
   const fromThere = await as(ROLE, 'POST', `/threads/${d0}/close`, { status: 'faite', result: 'Oui, d\'accord.', upTo: h.last.id }, { channel: 'bandeau', version: h.version, machine: OTHER })
