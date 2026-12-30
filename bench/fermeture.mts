@@ -11,6 +11,11 @@ const BOUND_MS = 1500
 const at = poste(process.env.BENCH_HOME!, 'ici', serve)
 const pause = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
 const entry = (sid: string) => readJson(`${at.base}/sessions/${sid}.json`)
+// La fermeture finit par être notée, dans les 5 s.
+async function isNoted(sid: string) {
+  for (let i = 0; i < 250 && !entry(sid).closedAt; i++) await pause(20)
+  return !!entry(sid).closedAt
+}
 let count = 0
 // Une session dont chaque appel au système prend ms ; un signal levé coupe l'appel en vol, et le processus qu'il attend.
 async function start(ms: number) {
@@ -60,10 +65,27 @@ await run(async () => {
     await pause(Math.max(0, -lead))
     await one.end()
     await beat.catch(() => undefined)
-    await pause(150)
-    if (!entry(one.sid).closedAt) lost.push(lead)
+    // Le geste détaché finit sans la session : sur une machine chargée, il prend plus que quelques millisecondes.
+    if (!(await isNoted(one.sid))) lost.push(lead)
   }
   check('un battement autour de la fermeture ne l\'efface pas', !lost.length, `effacée quand le battement part à ${lost.join(', ')} ms`)
+
+  // Le renommage du battement, déjà lancé, que la machine ne fait passer qu'après la fermeture.
+  const slowTools = at.B + '/outils-lents', usual = process.env.PATH, mark = at.B + '/renommage'
+  fs.mkdirSync(slowTools)
+  fs.writeFileSync(slowTools + '/mv', `#!/bin/bash\nif [[ "$2" =~ \\.tmp-[0-9]+-[0-9a-f]{8}$ ]]; then touch '${mark}'; sleep 1; fi\nexec /usr/bin/mv "$@"\n`, { mode: 0o755 })
+  const held = await start(5)
+  held.S.busy = true
+  process.env.PATH = `${slowTools}:${usual}`
+  let failure: unknown
+  const beat = held.registry.writeEntry(held.live).catch((e: unknown) => { failure = e })
+  for (let i = 0; i < 250 && !fs.existsSync(mark); i++) await pause(20)
+  await held.end()
+  const wasNoted = await isNoted(held.sid)
+  await beat
+  process.env.PATH = usual
+  check('un renommage déjà lancé ne passe pas après la fermeture', fs.existsSync(mark) && wasNoted && !!entry(held.sid).closedAt, { wasNoted, entry: entry(held.sid).closedAt })
+  check('ce battement-là s\'arrête sans erreur', failure === undefined, String(failure))
 
   const later = await start(5)
   await later.end()

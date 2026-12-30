@@ -120,11 +120,14 @@ function entryNow(now: number, mod: string, last: LastTurn): Omit<Entry, 'at'> {
 // seul geste, dans un processus détaché qui finit sans la session.
 // $1 le fichier, $2 l'inscription, $3 ce processus, $4 « extinction » : ne rien noter si la machine s'éteint, ou
 // si on ne peut pas le savoir. Un autre claude vivant qui tient cet identifiant garde son inscription.
+// Un battement peut avoir déjà lancé son renommage, qu'une machine chargée fait passer après celui-ci : ses
+// fichiers provisoires sont retirés d'abord, et il n'a plus rien à poser sur la fermeture.
 const CLOSE_SCRIPT = `
 if [ "$4" = extinction ]; then case "$(systemctl is-system-running 2>/dev/null)" in stopping|"") exit 0;; esac; fi
 held=$(sed -n 's/.*"pid":\\([0-9]*\\).*/\\1/p' "$1" 2>/dev/null)
 if [ -n "$held" ] && [ "$held" != "$3" ] && ! grep -q '"closedAt":' "$1" && grep -aq claude "/proc/$held/cmdline" 2>/dev/null; then exit 0; fi
 umask 077
+rm -f "$1.tmp-$3-"*
 temp="$1.tmp-$3-$$"
 printf %s "$2" > "$temp" && mv -f "$temp" "$1"
 `

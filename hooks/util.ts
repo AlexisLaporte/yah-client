@@ -53,6 +53,8 @@ export async function writeAtomic($: any, path: string, text: string, mode?: str
     }
     if (isWanted && !isWanted()) return false
     const moved = await exec($, ['mv', '-f', temp, path])
+    // Plus voulue entre-temps : la fermeture a retiré ce fichier provisoire (CLOSE_SCRIPT, registry.ts).
+    if (moved.exitCode !== 0 && isWanted && !isWanted()) return false
     if (moved.exitCode !== 0) throw new Error(`${path} : écriture refusée (${moved.stderr.trim()})`)
     isMoved = true
     return true
