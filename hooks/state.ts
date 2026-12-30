@@ -112,7 +112,7 @@ export type Task = {
   // Une question ou une information du bandeau à laquelle la personne ne peut pas répondre d'ici (sa
   // réponse attend yah, le texte n'est pas relevé, ou le fil vaut sur une autre machine) : la raison,
   // dite à la place des boutons de réponse.
-  held?: string; isHandable?: boolean
+  held?: string; isHandable?: boolean; putOffUntil?: string; putOffLabel?: string
   // Une demande de « J'attends » : le rôle qui la porte.
   carrier?: string
   // Une demande découpée : ses étapes. Une étape : son ensemble, celui qui le porte, et l'étape qu'elle attend (steps.ts).

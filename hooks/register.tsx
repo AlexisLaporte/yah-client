@@ -333,14 +333,14 @@ async function bandCancel($: any) {
 
 // Répondre, écarter ou « Lu » : la réponse part à la session. La vue passe à la suivante,
 // et se ferme une fois plus rien en attente ni à relire.
-async function bandAnswer($: any, id: number, answer: string | undefined, isDone = false, isHanded = false) {
+async function bandAnswer($: any, id: number, answer: string | undefined, isDone = false, isHanded = false, putOffUntil?: string) {
   const held = T.band.find(one => one.id === id)?.held
   if (held) {
     $.ui.toast(held)
     return
   }
   try {
-    await bandAct($, id, answer, isDone, isHanded)
+    await bandAct($, id, answer, isDone, isHanded, putOffUntil)
   } catch (err: any) {
     $.ui.toast(err?.message ?? String(err))
     return
@@ -401,9 +401,9 @@ function isHandable(task: Task) {
   return isTodo(task) && !!task.isHandable
 }
 
-// Les chiffres des boutons de réponse, pour l'aide : « 1, 2 ou 9 » (6 : la rendre à l'agent ; 8 : c'est fait, d'une tâche ; 9 : écarter, sauf à deux).
+// Les chiffres des boutons de réponse, pour l'aide : « 1, 2 ou 9 » (5 : la ranger jusqu'à un jour ; 6 : la rendre à l'agent ; 8 : c'est fait, d'une tâche ; 9 : écarter, sauf à deux).
 function answerDigits(task: Task) {
-  const digits = [...bandChoices(task).map((_, at) => String(at + 1)), ...(isHandable(task) ? ['6'] : []), ...(isTodo(task) ? ['8'] : []), ...(task.isShared ? [] : ['9'])]
+  const digits = [...bandChoices(task).map((_, at) => String(at + 1)), ...(isTodo(task) && task.putOffUntil ? ['5'] : []), ...(isHandable(task) ? ['6'] : []), ...(isTodo(task) ? ['8'] : []), ...(task.isShared ? [] : ['9'])]
   return digits.length > 1 ? `${digits.slice(0, -1).join(', ')} ou ${digits.at(-1)}` : digits[0]!
 }
 
@@ -427,6 +427,7 @@ function digitAction($: any, task: Task, digit: number, isBig: boolean): (() => 
   // Toujours là : la personne peut ne pas répondre ; la session l'apprend et ne repose pas la question.
   // À deux, écarter abandonnerait le travail de la session. « C'est fait » a un autre chiffre : 9, par
   // habitude, la clorait sans qu'elle le veuille.
+  if (digit === 5 && isTodo(task) && task.putOffUntil) return () => bandAnswer($, task.id, undefined, false, false, task.putOffUntil)
   if (digit === 6 && isHandable(task)) return () => bandAnswer($, task.id, undefined, false, true)
   if (digit === 8 && isTodo(task)) return () => bandAnswer($, task.id, undefined, true)
   if (digit === 9 && task.isShared) return undefined
@@ -483,6 +484,7 @@ function bandControls($: any, e: any, task: Task, isBig: boolean) {
       {!isBig && <Button key="band:big" hotkey="a" label="A. Agrandir" onPress={() => void toggleOverview($)} />}
       <Button key="band:cancel" hotkey="c" label="C. Annuler" onPress={() => void bandCancel($)} />
       {T.band.length > 1 && <Button key="band:next" hotkey="7" label="7. Suivante" onPress={press(7)} />}
+      {isTodo(task) && task.putOffUntil && <Button key="band:later" hotkey="5" label={`5. ${task.putOffLabel}`} onPress={press(5)} />}
       {isHandable(task) && <Button key="band:hand" hotkey="6" label={`6. ${HAND}`} onPress={press(6)} />}
       {isTodo(task) && <Button key="band:done" hotkey="8" label={`8. ${DONE}`} onPress={press(8)} />}
       {!task.isShared && <Button key="band:drop" hotkey="9" label="9. Écarter" onPress={press(9)} />}

@@ -588,6 +588,41 @@ try {
       await pull()
       check(`rendre, ${who} : la session la clôt elle-même`, (await thread(id)).status === 'faite', await thread(id))
     }
+    // « Lu, revient… » : la tâche quitte le bandeau jusqu'à son jour, sans tour pour la session.
+    if (taskDef.inputSchema.properties.options) {
+      const id = num(await outils.taskTool($, { action: 'create', subject: 'Préparer la réunion', due: '2099-01-05' }))
+      await outils.taskTool($, { action: 'update', id, turn: 'personne', result: 'Le jour venu.' })
+      const shown = await inBand(id)
+      check('ranger : le bouton dit le jour de l\'échéance', shown?.putOffUntil === '2099-01-05' && shown?.putOffLabel === 'Lu, revient le 05/01', shown)
+      submitted.length = 0
+      const refused = await refusal(() => vues.bandAct($, id, undefined, false, false, shown.putOffUntil))
+      await sleep(300)
+      await pull()
+      let seen = await thread(id)
+      if (refused?.includes('Not Found')) throw new Error('ce serveur ne sait pas ranger')
+      check('ranger : la personne la porte toujours, avec son jour', !refused && seen.status === 'ouverte' && seen.assignee === 'personne' && JSON.stringify(seen.reminders) === '["2099-01-05"]', { refused, seen })
+      check('ranger : hors du bandeau, aucun tour ni ligne', !(await inBand(id)) && !submitted.length && !(await lineAbout(id)), { band: T.band, submitted })
+      check('ranger : ne rouvrirait pas la session fermée', !(await yah.threadHeaders($)).some((x: any) => x.id === id && threadsMod.wakeCause(ROLE, [x])))
+      // Le jour venu, yah vide ses rappels : ici, le même geste sans jour.
+      const back = await as(ROLE, 'POST', `/threads/${id}/put-off`, { until: null, upTo: seen.last.id }, { channel: 'bandeau' })
+      await pull()
+      const told = await lineAbout(id)
+      check('rangée ou ressortie d\'ailleurs : aucune ligne pour la session, qu\'elle ne rouvre pas', !told && !(await yah.threadHeaders($)).some((x: any) => x.id === id && threadsMod.wakeCause(ROLE, [x])), { told, head: (await thread(id)).readers })
+      check('ranger : revenue, elle est de nouveau à faire, sans relancer la session', back.status === 200 && (await inBand(id))?.status === 'to_you', { back, band: T.band })
+      await vues.bandAct($, id, undefined, true)
+      await sleep(300)
+      // Rangée par l'agent en donnant le tour : un message à lire, « Lu », puis plus rien.
+      const later = num(await outils.taskTool($, { action: 'create', subject: 'Confirmer la salle' }))
+      const given = await outils.taskTool($, { action: 'update', id: later, turn: 'personne', result: 'Rien à faire avant.', when: '2099-02-01', why: 'la réunion est ce jour-là' })
+      const unread = await inBand(later)
+      check('rangée en la donnant : un message à lire, sans les boutons d\'une tâche', unread?.status === 'to_read' && !unread.putOffUntil && !unread.isShared, { given, unread })
+      await vues.bandAct($, later, undefined)
+      await sleep(300)
+      await pull()
+      seen = await thread(later)
+      check('« Lu » : ouverte, hors du bandeau', seen.status === 'ouverte' && !(await inBand(later)), { seen, band: T.band })
+      await outils.taskTool($, { action: 'update', id: later, status: 'dropped', result: 'essai fini' }).catch(() => undefined)
+    }
     // Une tâche confiée à la personne seule : sans réponses proposées.
     // L'outil ask impose ses réponses : celle-ci naît par l'API, depuis cette session.
     const errand = Number(((await yah.openThread($, { kind: 'demande', to: { actor: PERSON }, subject: 'Signer le devis', text: 'Il est dans ta boîte.' } as any)) as any).id)

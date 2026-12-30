@@ -20,6 +20,15 @@ export function dayOf(now: number): string {
   return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`
 }
 
+// Le jour où remontrer une tâche qu'on n'a pas à faire maintenant : son échéance si elle est à venir, sinon demain.
+export function laterDay(now: number, due?: string): string {
+  const today = dayOf(now)
+  if (due && due > today) return due
+  const next = new Date(now)
+  next.setDate(next.getDate() + 1)
+  return dayOf(next.getTime())
+}
+
 // Les jours d'aujourd'hui à l'échéance : 0 le jour même, négatif une fois passée.
 function daysLeft(due: string, today: string): number {
   return Math.round((Date.parse(`${due}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / DAY_MS)

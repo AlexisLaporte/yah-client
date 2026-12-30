@@ -249,6 +249,12 @@ export function isHandedBack(one: Header): boolean {
   return !!one.partner && one.last?.kind === 'passee' && same(one.last.author, key(one.partner))
 }
 
+// Une demande que porte la personne et qu'elle n'a pas à faire avant son jour (« Lu, revient le… », ou l'agent
+// qui lui donne le tour) : elle ne l'attend pas. yah vide reminders ce matin-là.
+export function isPutOff(one: Header): boolean {
+  return one.kind === 'demande' && one.assignee === PERSON && !!one.reminders?.length
+}
+
 // La personne a rendu à cet agent ce qu'il lui confiait (« Non, fais-le toi ») : il le porte seul. Une demande
 // qu'elle avait tapée à l'invite est à elle : passée par elle sans partner, elle lui revient de même.
 export function isGivenBack(one: Header, actor: string): boolean {

@@ -1,11 +1,12 @@
 import { atom, read, update } from 'claude-code'
+import { laterDay, shortDay } from './urgency'
 import { forPerson, noteAnnounced, newsLine } from './fils'
 import { S, T } from './state'
 import type { Task, TaskStatus } from './state'
-import { bandPlace, isGivenBack, isToRead, viewsOf } from './threads'
+import { bandPlace, isGivenBack, isPutOff, isToRead, viewsOf } from './threads'
 import type { BandPlace, Header, Message, Thread } from './threads'
 import { NAME_MAX, SUBJECT_MAX, WAITING_MAX, clip, oneLine } from './util'
-import { PERSON, ThreadRefused, alert, boitePage, closeThread, handOverThread, isUnanswered, reflect, unreflect, logOnce, mailPause, threadHeaders, writeThread, yahThreadRead, yahThreads } from './yah'
+import { PERSON, ThreadRefused, alert, boitePage, closeThread, handOverThread, putOffThread, isUnanswered, reflect, unreflect, logOnce, mailPause, threadHeaders, writeThread, yahThreadRead, yahThreads } from './yah'
 
 // ---------- Les fils à l'écran ----------
 // L'affichage du mod (bandeau, vue d'ensemble, panneau des tâches) lit des tâches (state.ts, Task).
@@ -63,6 +64,12 @@ function asTask(one: Header, status: TaskStatus): Task {
   }
 }
 
+// Le bouton « Lu » d'une tâche : le jour où elle se remontrera, dit en clair.
+function putOffOf(now: number, due: string | null) {
+  const until = laterDay(now, due ?? undefined)
+  return { putOffUntil: until, putOffLabel: `Lu, revient ${until === laterDay(now) ? 'demain' : `le ${shortDay(until)}`}` }
+}
+
 // Ce qui empêche la personne de répondre d'ici, dit à la place des boutons ; undefined : elle le peut.
 async function heldOf($: any, one: Header, body: { place: BandPlace } | undefined, waiting: BandGesture | undefined): Promise<string | undefined> {
   if (waiting) return `Ta réponse « ${clip(waiting.said, 80)} » n'est pas encore partie : yah ne répond pas. Elle repart seule.`
@@ -78,7 +85,7 @@ async function elsewhere($: any, place: BandPlace, isInfo: boolean): Promise<str
   return `${from} : ${gesture} sur ${await boitePage($)}.`
 }
 
-const bandRank = (one: Header) => (one.kind !== 'demande' ? 2 : isConfided(one) ? 1 : 0)
+const bandRank = (one: Header) => (one.kind !== 'demande' || isPutOff(one) ? 2 : isConfided(one) ? 1 : 0)
 
 // Ce que l'affichage montre d'un rôle : ses tâches en « maintenant » (hors demandes tapées, qui sont le
 // tour lui-même, sauf découpées ou à deux : elles lui survivent), ses Nouvelles, son « plus tard », son « J'attends » (avec le rôle qui porte chacune),
@@ -88,18 +95,22 @@ export async function screenOf($: any): Promise<{ mine: Task[]; news: Task[]; la
   const views = viewsOf(S.role, await threadHeaders($))
   const contexts = await read($, askedContexts)
   const pending = await read($, pendingBand)
+  const now = await $.clock.now()
   const asked = (await forPerson($)).sort((a, b) => bandRank(a) - bandRank(b) || a.id - b.id)
   const band = await Promise.all(asked.map(async one => {
       const body = bodies.get(one.id)
       const held = await heldOf($, one, body, pending.find(item => item.id === one.id))
+      // Une demande rangée, avec un message pas lu : un message à lire, sans les boutons d'une tâche.
+      const isAsked = one.kind === 'demande' && !isPutOff(one)
       return {
-        ...asTask(one, one.kind === 'demande' ? 'to_you' : 'to_read'),
+        ...asTask(one, isAsked ? 'to_you' : 'to_read'),
+        ...(isAsked ? putOffOf(now, one.due) : { isShared: false }),
         result: body?.text ?? '(texte en cours de relève)',
-        ...(one.options ? { options: optionsOf(one) } : {}),
+        ...(one.options && isAsked ? { options: optionsOf(one) } : {}),
         ...(contexts[String(one.id)] ? { context: contexts[String(one.id)] } : {}),
         ...(held ? { held } : {}),
         // Un agent la lui confiait : elle peut la lui rendre.
-        ...(one.kind === 'demande' && (one.partner || (one.author && one.author !== PERSON && one.author !== 'yah')) ? { isHandable: true } : {}),
+        ...(isAsked && (one.partner || (one.author && one.author !== PERSON && one.author !== 'yah')) ? { isHandable: true } : {}),
       }
     }))
   // Les contextes des questions qui ne sont plus au bandeau sont oubliés.
@@ -139,7 +150,7 @@ export const NO_ANSWER = 'pas de réponse : la personne a écarté la question. 
 // yah/file dit sa perte si la session se ferme avant.
 type BandGesture = {
   id: number; key: string; at: number; subject: string; said: string; upTo: number
-  gesture: 'read' | 'choice' | 'close' | 'hand'; choice?: number; status?: 'faite' | 'abandonnee'; result?: string; version?: number; isFinal?: boolean
+  gesture: 'read' | 'choice' | 'close' | 'hand' | 'putoff'; until?: string; choice?: number; status?: 'faite' | 'abandonnee'; result?: string; version?: number; isFinal?: boolean
 }
 const pendingBand = atom({ plugin: 'yah', key: 'pendingBand' } as const, [] as BandGesture[], { shape: 'pending-band-1' })
 // Au-delà, yah peut avoir oublié sa clé (7 jours) : le geste est abandonné, et dit.
@@ -151,6 +162,7 @@ const replay = { at: 0, isRunning: false }
 function sendGesture($: any, one: BandGesture): Promise<Header | void> {
   const options = { channel: 'bandeau' as const, idempotencyKey: one.key }
   if (one.gesture === 'read') return yahThreadRead($, one.id, one.upTo, 'bandeau')
+  if (one.gesture === 'putoff') return putOffThread($, one.id, one.until!, one.upTo, options)
   if (one.gesture === 'hand') return handOverThread($, one.id, one.upTo, options)
   if (one.gesture === 'choice') return writeThread($, one.id, { choice: one.choice, upTo: one.upTo }, options)
   if (one.version === undefined) throw new Error(`n° ${one.id} : clôture gardée sans sa version.`)
@@ -174,6 +186,12 @@ async function afterGesture($: any, one: BandGesture, after: Header | void) {
   if (one.gesture === 'read') return
   const upTo = after?.last?.id ?? one.id
   await noteAnnounced($, { [String(one.id)]: upTo })
+  // Rangée : la session n'a rien à faire.
+  if (one.gesture === 'putoff') {
+    $.ui.toast(`Rangée : elle revient le ${shortDay(one.until!)}.`)
+    await yahThreadRead($, one.id, upTo).catch((err: any) => logOnce($, `yah : ${err?.message ?? err}`))
+    return
+  }
   // Rendue : ce que yah écrit à l'agent reste à lire.
   const isHanded = one.gesture === 'hand'
   if (isHanded) $.ui.toast(`Rendue à « ${S.role} », qui la fait seul.`)
@@ -185,7 +203,7 @@ async function afterGesture($: any, one: BandGesture, after: Header | void) {
 }
 
 // Ce qu'il advient d'un geste : parti, gardé faute de réponse, ou gardé parce que ce yah ne connaît pas encore
-// la route (« rendre », un serveur plus ancien).
+// la route (« rendre » ou « ranger », un serveur plus ancien).
 type Sent = 'sent' | 'unanswered' | 'unknown'
 
 // Envoie un geste du bandeau. Un refus de
@@ -199,7 +217,7 @@ async function trySend($: any, one: BandGesture): Promise<Sent> {
       await keepGesture($, one)
       return 'unanswered'
     }
-    if (one.gesture === 'hand' && err instanceof ThreadRefused && err.status === 404 && err.message.endsWith('Not Found')) {
+    if ((one.gesture === 'hand' || one.gesture === 'putoff') && err instanceof ThreadRefused && err.status === 404 && err.message.endsWith('Not Found')) {
       await keepGesture($, one)
       return 'unknown'
     }
@@ -229,7 +247,7 @@ export function isConfided(one: { isShared?: boolean; partner?: unknown; options
 
 // Lu (une info), répondu (un choix ou un texte libre), écarté (NO_ANSWER) ou fait (isDone, une tâche) : le
 // geste part à yah, canal bandeau, puis la réponse à la session, comme un tour.
-export async function bandAct($: any, id: number, answer: string | undefined, isDone = false, isHanded = false) {
+export async function bandAct($: any, id: number, answer: string | undefined, isDone = false, isHanded = false, putOffUntil?: string) {
   const header = (await forPerson($)).find(one => one.id === id)
   if (!header) throw new Error(`${shortNumber(id)} n'est plus au bandeau.`)
   // Le texte montré, et le dernier message qu'il couvre : la réponse ne couvre que lui.
@@ -243,9 +261,13 @@ export async function bandAct($: any, id: number, answer: string | undefined, is
   const base = { id, key: crypto.randomUUID(), at: await $.clock.now(), subject: oneLine(header.subject, SUBJECT_MAX), upTo: body.last }
   // Le bouton choisi, par sa place parmi ceux que le bandeau montre.
   const choice = answer === undefined ? -1 : optionsOf(header).indexOf(answer)
-  const one: BandGesture = isHanded
+  // « Lu » d'une demande rangée : elle se lit, comme une information ; un texte tapé y répond toujours.
+  const isRead = header.kind === 'info' || (isPutOff(header) && (answer === undefined || answer === NO_ANSWER))
+  const one: BandGesture = putOffUntil
+    ? { ...base, gesture: 'putoff', said: 'Lu', until: putOffUntil }
+    : isHanded
     ? { ...base, gesture: 'hand', said: HAND }
-    : header.kind === 'info'
+    : isRead
     ? { ...base, gesture: 'read', said: 'Lu' }
     : isDone
       ? { ...base, gesture: 'close', said: DONE, status: 'faite', result: DONE_RESULT, version: header.version, ...(header.partner ? { isFinal: true } : {}) }
@@ -256,7 +278,7 @@ export async function bandAct($: any, id: number, answer: string | undefined, is
           : { ...base, gesture: 'close', said: answer, status: 'faite', result: answer, version: header.version }
   const sent = await trySend($, one)
   if (sent === 'sent') return
-  const why = sent === 'unknown' ? 'Ce serveur yah ne sait pas encore rendre une tâche' : 'yah ne répond pas'
+  const why = sent === 'unknown' ? `Ce serveur yah ne sait pas encore ${putOffUntil ? 'ranger' : 'rendre'} une tâche` : 'yah ne répond pas'
   $.ui.toast(`${why} : ta réponse au ${shortNumber(id)} est gardée ici et repart seule ; le bandeau la montre en attente.`)
 }
 

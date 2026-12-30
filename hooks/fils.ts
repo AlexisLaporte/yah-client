@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import { S } from './state'
 import { closedText, isClosedStep, isStepsNote } from './steps'
-import { isGivenBack, isHandedBack, isNudge, isOnlyNudged, isRecall, lastAuthor, newsOf, pressOf, readerOf, wakeCause } from './threads'
+import { isGivenBack, isHandedBack, isNudge, isOnlyNudged, isPutOff, isRecall, lastAuthor, newsOf, pressOf, readerOf, wakeCause } from './threads'
 import { shortDay } from './urgency'
 import type { Header, Press } from './threads'
 import { PERSON, infoWakes, threadHeaders, yahThreads } from './yah'
@@ -230,11 +230,16 @@ export async function noteAnnounced($: any, marks: Record<string, number>) {
 }
 
 // Ce que ce rôle a posé à la personne et qui vit encore : ses questions ouvertes, les demandes à deux dont il lui a donné
-// le tour, qui que soit leur auteur, et ses infos non lues.
+// le tour, qui que soit leur auteur, et ses infos non lues. Une demande rangée jusqu'à son jour n'y est que s'il lui
+// reste à en lire un message.
 export async function forPerson($: any): Promise<Header[]> {
   if (!S.role) return []
   const mine = key(S.role)
   return (await threadHeaders($)).filter(one => (one.partner ? key(one.partner) === mine : one.author && key(one.author) === mine && one.channel !== 'invite')
-    && ((one.kind === 'demande' && one.assignee === PERSON && one.status === 'ouverte')
-      || (one.kind === 'info' && one.to && 'actor' in one.to && one.to.actor === PERSON && (one.readers.find(r => r.actor === PERSON)?.unread ?? 1) > 0)))
+    && ((one.kind === 'demande' && one.assignee === PERSON && one.status === 'ouverte' && (!isPutOff(one) || hasPersonToRead(one)))
+      || (one.kind === 'info' && one.to && 'actor' in one.to && one.to.actor === PERSON && hasPersonToRead(one))))
+}
+
+function hasPersonToRead(one: Header) {
+  return (one.readers.find(r => r.actor === PERSON)?.unread ?? 1) > 0
 }

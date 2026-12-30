@@ -1171,6 +1171,11 @@ export function writeThread($: any, id: number, message: { text?: string; choice
 export function handOverThread($: any, id: number, upTo: number, options: { channel?: 'bandeau'; idempotencyKey?: string } = {}) {
   return threadGesture($, 'POST', `/threads/${id}/hand-over`, { upTo }, options)
 }
+// La personne n'a rien à y faire avant ce jour (AAAA-MM-JJ) : la demande, qu'elle porte toujours, ne l'attend plus
+// jusque-là.
+export function putOffThread($: any, id: number, until: string, upTo: number, options: { channel?: 'bandeau'; idempotencyKey?: string } = {}) {
+  return threadGesture($, 'POST', `/threads/${id}/put-off`, { until, upTo }, options)
+}
 // yah exige la version lue (If-Match) pour clore un fil : 428 sans elle.
 // upTo : pour la personne (canal bandeau), le dernier message qu'elle avait sous les yeux.
 export function closeThread($: any, id: number, status: 'faite' | 'abandonnee', result: string, options: { channel?: 'bandeau'; version: number; idempotencyKey?: string; upTo?: number; isFinal?: boolean }) {
