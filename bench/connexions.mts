@@ -184,6 +184,20 @@ await run(async () => {
   check('nom de la seconde seule : elle y passe sans question', questions() === before && lone.S.org === ORG.TWO && lone.S.role === 'essai serre' && entryOf(lone.S.sid).orgId === ORG.TWO, [made.status, alone, lone.S.org])
   release(); await beat(dev2)
 
+  // Un rôle transverse du même nom des deux côtés.
+  for (const place of ['ONE', 'TWO'] as Place[]) await send(place, 'POST', '/tools/role', { arguments: { write: 'essai puits', group: '_', text: 'Tu tiens le puits.' } }, { ...asMachine(place, 'essai dev'), 'Yah-Session': randomUUID(), 'Idempotency-Key': randomUUID() })
+  release(); await beat(boss)
+  const both = await start()
+  const bothOutils = await both.load('outils')
+  await bothOutils.startTools(both.$, async () => undefined)
+  for (let i = 0; i < 100 && !bothOutils.hasTools(); i++) await new Promise(r => setTimeout(r, 20))
+  const had = questions()
+  const answered = await bothOutils.toolCall(both.$, 'role', { name: 'essai puits' })
+  const { connections, FIRST } = await both.load('connexions'), cards = await both.load('cards')
+  const seen = []; for (const one of connections()) seen.push([one.isFirst, one.org, (await cards.roles(both.$, one)).map((r: any) => r.name)])
+  check('transverse des deux côtés : la question', questions() === had + 1, [answered, both.S.org, seen])
+  release(); await beat(dev2)
+
   // ---------- Une branche ----------
   const branch = await start(randomUUID(), `{"forkedFrom":{"sessionId":"${devTwo}"},"parentUuid":null}\n`)
   check('branche : l\'organisation et le rôle de son origine', branch.S.org === ORG.TWO && branch.S.role === 'essai dev', [branch.S.org, branch.S.role])

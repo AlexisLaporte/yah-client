@@ -7,6 +7,8 @@ import { retryForkRole } from './identity'
 import { refreshTools } from './outils'
 import { writeEntry } from './registry'
 import { S } from './state'
+import { clip, key } from './util'
+import { logLine } from './yah'
 import { forgetTwins } from './twins'
 import { forgetBand } from './vues'
 
@@ -18,6 +20,8 @@ import { forgetBand } from './vues'
 
 const CANCEL = 'Annuler'
 let asking: Promise<void> | undefined
+// La conversation et le nom déjà tranchés : la prise d'un rôle passe deux fois par ici, la personne ne répond qu'une.
+let settled = ''
 
 // Avant de prendre le rôle name : la conversation passe dans l'organisation qui le tient. Une seule question à la fois.
 export function attach($: any, name: string): Promise<void> {
@@ -26,13 +30,15 @@ export function attach($: any, name: string): Promise<void> {
 }
 
 async function choose($: any, name: string) {
-  if (!isShared() || S.role) return
+  if (!isShared() || S.role || settled === `${S.sid}|${key(name)}`) return
   const { sid } = S
   await refreshConnections($, await $.clock.now(), true)
   await retryForkRole($)
   if (S.role) return
   const holding: Connection[] = []
   for (const one of connections().filter(isKnown)) if (await findRole($, name, one)) holding.push(one)
+  // Au journal : une organisation pas prête ne compte pas, et le rôle serait pris dans l'autre sans question.
+  await logLine($, `yah : rôle « ${clip(name, 40)} » cherché dans ${connections().filter(isKnown).length} organisation(s) prête(s) sur ${connections().length}, trouvé dans ${holding.length}`)
   // Nulle part : la conversation reste où elle est (une fiche neuve s'y écrit).
   if (!holding.length) return
   const labels = holding.map(labelOf)
@@ -41,6 +47,7 @@ async function choose($: any, name: string) {
   const one = holding[labels.indexOf(answer)]
   if (!one) throw new Error('Aucune organisation choisie : rien n\'est changé.')
   if (S.sid !== sid || S.role || !one.org) throw new Error('La conversation ou ses connexions ont changé pendant la question : rien n\'est changé.')
+  settled = `${sid}|${key(name)}`
   if (isSameOrg(one.org, S.org)) return
   S.org = one.org
   followSession()
