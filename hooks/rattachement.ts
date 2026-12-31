@@ -1,4 +1,4 @@
-import { connections, followSession, isKnown, isSameOrg, isShared, labelOf, refreshConnections } from './connexions'
+import { connections, followSession, isKnown, isSameOrg, isShared, labelOf, prepareConnections, presentConnections } from './connexions'
 import type { Connection } from './connexions'
 import { findRole } from './cards'
 import { forgetNews } from './fils'
@@ -6,6 +6,7 @@ import { forgetHistory } from './historique'
 import { retryForkRole } from './identity'
 import { refreshTools } from './outils'
 import { writeEntry } from './registry'
+import { readReleve } from './store'
 import { S } from './state'
 import { clip, key } from './util'
 import { logLine } from './yah'
@@ -30,15 +31,24 @@ export function attach($: any, name: string): Promise<void> {
 }
 
 async function choose($: any, name: string) {
-  if (!isShared() || S.role || settled === `${S.sid}|${key(name)}`) return
+  if (S.role || settled === `${S.sid}|${key(name)}`) return
+  // Relues ici : une seconde posée depuis le démarrage compte dès ce rôle.
+  await prepareConnections($)
+  if (!isShared()) return
   const { sid } = S
-  await refreshConnections($, await $.clock.now(), true)
   await retryForkRole($)
   if (S.role) return
+  // Tant que les deux ne sont pas lues, rien n'est pris : un rôle cherché dans une seule serait pris là sans question.
+  const unread: string[] = []
+  for (const one of presentConnections()) if (!isKnown(one) || !(await readReleve($, one))) unread.push(one.isFirst ? 'client.json' : 'client-2.json')
+  if (unread.length) {
+    await logLine($, `yah : rôle « ${clip(name, 40)} » non pris, organisation pas encore lue : ${unread.join(', ')}`)
+    throw new Error(`Rôle « ${name} » : une organisation de cette machine n'est pas encore lue (${unread.join(', ')}) ; réessaie dans une minute, et si elle ne vient pas, vérifie ce fichier. Rien n'est changé.`)
+  }
   const holding: Connection[] = []
   for (const one of connections().filter(isKnown)) if (await findRole($, name, one)) holding.push(one)
   // Au journal : une organisation pas prête ne compte pas, et le rôle serait pris dans l'autre sans question.
-  await logLine($, `yah : rôle « ${clip(name, 40)} » cherché dans ${connections().filter(isKnown).length} organisation(s) prête(s) sur ${connections().length}, trouvé dans ${holding.length}`)
+  await logLine($, `yah : rôle « ${clip(name, 40)} » cherché dans ${presentConnections().length} organisation(s), trouvé dans ${holding.length}`)
   // Nulle part : la conversation reste où elle est (une fiche neuve s'y écrit).
   if (!holding.length) return
   const labels = holding.map(labelOf)

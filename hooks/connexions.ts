@@ -69,6 +69,11 @@ export function connections(): Connection[] {
   return [FIRST, SECOND].filter(one => one.config)
 }
 
+// Celles que la machine a, prêtes ou non.
+export function presentConnections(): Connection[] {
+  return [FIRST, SECOND].filter(one => one.isPresent)
+}
+
 // Celles pour lesquelles cette machine publie et réveille.
 export function servedConnections(): Connection[] {
   return M.isShared ? connections().filter(isKnown) : [FIRST]

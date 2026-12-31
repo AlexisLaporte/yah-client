@@ -219,6 +219,17 @@ await run(async () => {
   check('pas une branche finalement : sans rôle, de la première', early.S.org === ORG.ONE && !early.S.role, [early.S.org, early.S.role])
   release(); await beat(dev2)
 
+  // ---------- Une organisation pas encore lue : aucun rôle pris ----------
+  const releve = `${dirTwo}/releve.json`, saved = fs.readFileSync(releve, 'utf8')
+  fs.rmSync(releve)
+  const soon = await start()
+  const soonOutils = await soon.load('outils')
+  await soonOutils.startTools(soon.$, async () => undefined)
+  for (let i = 0; i < 100 && !soonOutils.hasTools(); i++) await new Promise(r => setTimeout(r, 20))
+  const waited = await soonOutils.toolCall(soon.$, 'role', { name: 'essai puits' })
+  check('seconde pas encore lue : refus, et rien n\'est pris', 'deny' in waited && JSON.stringify(waited).includes('pas encore lue') && !soon.S.role && soon.S.org === ORG.ONE, [waited, soon.S.org])
+  fs.writeFileSync(releve, saved)
+
   // ---------- Une réponse gardée ne part que vers la sienne ----------
   const vues = await dev2.load('vues')
   const question = async (who: One, place: Place) => {
