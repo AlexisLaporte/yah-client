@@ -1,5 +1,5 @@
 import { archivedNamed, titleOf } from './cards'
-import { isShared, labelOf, sessionConnection } from './connexions'
+import { isShared, isUnchosen, labelOf, sessionConnection } from './connexions'
 import { WATCHED_FILE } from './copies'
 import { LOCAL } from './local'
 import { projectRow, readReleve } from './store'
@@ -26,7 +26,7 @@ export async function showStatus($: any) {
   const next: Status = { group: S.group }
   if (isShared()) {
     const one = sessionConnection()
-    next.organisation = one ? labelOf(one) : 'organisation à choisir'
+    next.organisation = one ? labelOf(one) : isUnchosen() ? 'organisation à choisir' : 'organisation non connectée'
   }
   const color = S.group && (await projectRow($, S.group))?.color
   if (color) next.groupColor = GROUP_COLORS[color]

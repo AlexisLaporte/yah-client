@@ -144,7 +144,7 @@ export function isUnchosen(): boolean {
 }
 
 export function noConnection(): string {
-  return isUnchosen() ? 'cette conversation n\'a pas encore d\'organisation : elle la choisit en prenant un rôle' : 'l\'organisation de cette conversation n\'a pas de connexion prête sur cette machine'
+  return isUnchosen() ? 'cette conversation n\'a pas encore d\'organisation : elle la choisit en prenant un rôle' : 'cette conversation est d\'une organisation qui n\'a plus de connexion prête sur cette machine (client-2.json absent ou refusé) : remets ce fichier, ou ouvre une session neuve'
 }
 
 // Le nom que porte la machine dans cette organisation.

@@ -259,4 +259,8 @@ await run(async () => {
   const last = await start(bossSid)
   await beat(last)
   check('seconde retirée : la première continue sans elle, sans ses sessions', !since(from, 'TWO').length && since(from, 'ONE').some(call => call.method === 'PUT') && !(await published('ONE')).includes(devTwo), await published('ONE'))
+  const orphan = await start(devTwo)
+  from = calls.length
+  const said = JSON.stringify(await (await orphan.load('outils')).toolCall(orphan.$, 'task', { action: 'list' }))
+  check('seconde retirée : sa conversation dit pourquoi, et rien ne part', /plus de connexion prête/.test(said) && !since(from, 'ONE').some(call => call.path.startsWith('/tools/')), said)
 })

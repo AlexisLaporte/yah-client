@@ -1,4 +1,4 @@
-import { connections, isUnchosen, sessionConnection } from './connexions'
+import { connections, isUnchosen, noConnection, sessionConnection } from './connexions'
 import type { Link } from './connexions'
 import { noteAnnounced } from './fils'
 import { attach } from './rattachement'
@@ -179,6 +179,7 @@ async function adopt($: any, group: string | undefined, asked: string | undefine
 
 // yah muet : rien n'est parti, ou peut-être parti.
 async function send($: any, tool: ToolName, params: Record<string, unknown>, isConfirmed: boolean) {
+  if (!sessionConnection()) throw new Error(`${tool} : ${noConnection()}. Rien n'est parti.`)
   try {
     return await callTool($, tool, params, isConfirmed, crypto.randomUUID())
   } catch (err) {
