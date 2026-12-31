@@ -6,9 +6,8 @@ import { askContext } from './context'
 import { refreshDirectory } from './directory'
 import { findDirGroup } from './groups'
 import { readReleve } from './store'
-import { isUnchosen, prepareConnections } from './connexions'
+import { prepareConnections } from './connexions'
 import { groupOf, loadIdentity } from './identity'
-import { attach } from './rattachement'
 import { LINE_HEAD, isLineTurn } from './fils'
 import { WAKE, defaultMaxOpen, threshold } from './wake'
 import { hasTools, refreshTools, startTools, toolCall } from './outils'
@@ -1496,7 +1495,7 @@ export const register: Register = (on, options) => {
   // à sa place, une ligne grisée, le nombre de ce qui attend et Maj+A.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
-    const isRoleless = !S.fiche && (isUnchosen() || (await roles($)).length > 0)
+    const isRoleless = !S.fiche && (await roles($)).length > 0
     const task = T.band[T.bandAt]
     const isHidden = !!task && T.isBandHidden
     if (!isRoleless && !task && !hasTasks() && !T.reread.length && !T.isUnfolded) return next(e)
@@ -1554,11 +1553,6 @@ export const register: Register = (on, options) => {
   // /role seul : la fiche du rôle en place, à modifier, ou le choix d'un rôle s'il n'y en a pas.
   // /role <nom> : ce rôle, ou créer sa fiche.
   on('command.run', { command: 'role' }, async ($, e) => {
-    try {
-      await attach($)
-    } catch (err: any) {
-      return { text: err?.message ?? String(err), isTextDisplayOnly: true }
-    }
     await refreshFiche($)
     const asked = e.args.trim()
     if (!asked) {
@@ -1569,7 +1563,11 @@ export const register: Register = (on, options) => {
     }
     // La fiche du rôle pris arrive par les consignes, relues à la requête suivante (askContext) : la
     // réponse de la commande ne la redonne pas.
-    return { text: await chooseRole($, asked) }
+    try {
+      return { text: await chooseRole($, asked) }
+    } catch (err: any) {
+      return { text: err?.message ?? String(err), isTextDisplayOnly: true }
+    }
   })
 
   // « /role h… » : les noms connus, espaces compris.

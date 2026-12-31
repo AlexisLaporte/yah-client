@@ -192,7 +192,7 @@ async function createRole($: any, name: string) {
 export async function chooseRole($: any, asked: string, isWarned = false): Promise<string> {
   const name = asked.trim()
   if (!name) return ''
-  await attach($)
+  await attach($, name)
   const found = await findRole($, name)
   const role = found?.name
   if (!role && (await archivedNamed($, name))) return `Le rôle « ${name} » est archivé : rien n'est changé.`
@@ -254,6 +254,7 @@ export function currentRoleText() {
 // changer demande l'accord de la personne. Sans fiche, l'outil dit où l'écrire.
 export async function takeRole($: any, asked: string): Promise<string> {
   const name = asked.trim()
+  if (name) await attach($, name)
   const all = await roles($)
   if (!name) {
     return `${S.fiche ? `Rôle en place : ${roleLabel(S.fiche)}.` : 'Pas de rôle.'}\n\n${await rolesText($)}`

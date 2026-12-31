@@ -69,11 +69,6 @@ export function connections(): Connection[] {
   return [FIRST, SECOND].filter(one => one.config)
 }
 
-// Celles que la machine a, prêtes ou non.
-export function presentConnections(): Connection[] {
-  return [FIRST, SECOND].filter(one => one.isPresent)
-}
-
 // Celles pour lesquelles cette machine publie et réveille.
 export function servedConnections(): Connection[] {
   return M.isShared ? connections().filter(isKnown) : [FIRST]
@@ -115,7 +110,7 @@ export function sessionConnection(): Link {
 
 export function connectionFor(org: string | undefined): Link {
   if (!M.isShared || org === undefined) return FIRST
-  return org === '' ? null : [FIRST, SECOND].find(one => one.org === org) ?? null
+  return [FIRST, SECOND].find(one => one.org === org) ?? null
 }
 
 // L'état d'une organisation sur ce poste (fils, rôles, réveils) ; rootDir : ce que la première range à côté de yah/ (les
@@ -139,12 +134,8 @@ export function isSessionOwn(via: Link): boolean {
   return via === sessionConnection()
 }
 
-export function isUnchosen(): boolean {
-  return M.isShared && S.org === ''
-}
-
 export function noConnection(): string {
-  return isUnchosen() ? 'cette conversation n\'a pas encore d\'organisation : elle la choisit en prenant un rôle' : 'cette conversation est d\'une organisation qui n\'a plus de connexion prête sur cette machine (client-2.json absent ou refusé) : remets ce fichier, ou ouvre une session neuve'
+  return 'cette conversation est d\'une organisation qui n\'a pas de connexion prête sur cette machine (client-2.json absent ou refusé) : remets ce fichier, ou ouvre une session neuve'
 }
 
 // Le nom que porte la machine dans cette organisation.
@@ -154,10 +145,10 @@ export function machineOf(via: Link): string {
 
 // ---------- À quelle organisation est une inscription ----------
 
-// L'organisation qu'une inscription dit : un identifiant ; '' : pas encore choisie ; undefined : elle ne la dit pas (une
-// inscription d'avant la 0.111.0, qui n'en disait que le nom) : elle est de la première.
+// L'organisation qu'une inscription dit : un identifiant ; undefined : elle ne la dit pas (une inscription d'avant la
+// 0.111.0, qui n'en disait que le nom) : elle est de la première.
 export function orgOf(entry: Entry): string | undefined {
-  return entry.orgId === '' || ORG_ID.test(entry.orgId ?? '') ? entry.orgId : undefined
+  return ORG_ID.test(entry.orgId ?? '') ? entry.orgId : undefined
 }
 
 // L'organisation à inscrire pour la conversation en cours.
@@ -167,7 +158,6 @@ export function sessionOrg(): string | undefined {
 
 export function owns(one: Connection, entry: Entry): boolean {
   const org = orgOf(entry)
-  if (org === '') return false
   if (!M.isShared) return !org || !one.org || org === one.org
   return !!one.org && (org === undefined ? one.isFirst : org === one.org)
 }
@@ -210,8 +200,7 @@ export async function refreshConnections($: any, now: number, isForced: boolean)
 
 // L'organisation et la machine de la conversation, d'après les connexions du moment.
 export function followSession() {
-  if (!M.isShared) S.org = FIRST.org
-  else if (S.org === undefined) S.org = FIRST.org
+  if (!M.isShared || S.org === undefined) S.org = FIRST.org
   // Le client actif, la machine porte le nom que yah lui connaît : « rôle@server-1 » désigne la même machine des deux
   // côtés, et les lettres d'ici disent ce nom.
   const config = sessionConnection()?.config

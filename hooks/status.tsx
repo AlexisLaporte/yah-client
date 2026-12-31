@@ -1,5 +1,5 @@
 import { archivedNamed, titleOf } from './cards'
-import { isShared, isUnchosen, labelOf, sessionConnection } from './connexions'
+import { isShared, labelOf, sessionConnection } from './connexions'
 import { WATCHED_FILE } from './copies'
 import { LOCAL } from './local'
 import { projectRow, readReleve } from './store'
@@ -24,9 +24,10 @@ const GROUP_COLORS: Record<string, string> = {
 // attendent la personne sont signalées par les titres d'onglets du terminal.
 export async function showStatus($: any) {
   const next: Status = { group: S.group }
+  // Rien à dire d'une conversation de la première organisation : elle est comme sur une machine à une seule.
   if (isShared()) {
     const one = sessionConnection()
-    next.organisation = one ? labelOf(one) : isUnchosen() ? 'organisation à choisir' : 'organisation non connectée'
+    if (!one?.isFirst) next.organisation = one ? labelOf(one) : 'organisation non connectée'
   }
   const color = S.group && (await projectRow($, S.group))?.color
   if (color) next.groupColor = GROUP_COLORS[color]

@@ -69,17 +69,12 @@ async function inheritFromFork($: any, id: Identity, transcript: string, left?: 
     id.name = origin.name
     id.pendingName = origin.name
   }
-  if (!inheritOrg(id, origin) || !origin.role) return
+  // Une conversation sans rôle prend l'organisation de son origine, avec son rôle s'il y en a un.
+  id.org = orgOf(origin)
+  if (!origin.role) return
   id.role = origin.role
   id.roleAt = await $.clock.now()
   id.leftGroup = origin.leftGroup
-}
-
-// Une conversation qui n'a pas choisi son organisation prend celle de son origine. Faux : elle est d'une autre, et le rôle
-// de l'origine n'est pas pour elle.
-function inheritOrg(id: Identity, origin: Entry): boolean {
-  if (id.org === '') id.org = orgOf(origin)
-  return isSameOrg(id.org, orgOf(origin))
 }
 
 export async function retryForkRole($: any) {
@@ -102,13 +97,14 @@ async function readIdentity($: any, sid: string, transcript: string, isAdopted: 
   const mine = await readEntry($, sid)
   // Les arguments de lancement (-n, -r) valent pour la session lancée, pas pour celle reprise ensuite par /resume.
   const args = isAdopted ? [] : await launchArgs($)
-  const id: Identity = { org: mine ? orgOf(mine) : '', name: (await lastTitle($, transcript, 16 * CHUNK)) ?? argAfter(args, ['-n', '--name']) ?? mine?.name, role: mine?.role, roleAt: mine?.role ? mine.roleAt ?? (await $.clock.now()) : undefined, leftGroup: mine?.leftGroup }
+  const id: Identity = { org: mine ? orgOf(mine) : undefined, name: (await lastTitle($, transcript, 16 * CHUNK)) ?? argAfter(args, ['-n', '--name']) ?? mine?.name, role: mine?.role, roleAt: mine?.role ? mine.roleAt ?? (await $.clock.now()) : undefined, leftGroup: mine?.leftGroup }
   if (id.role) return id
   // --resume prend un identifiant ou le chemin du transcript (claude --fork-session, service d'arrière-plan).
   const resumed = argAfter(args, ['-r', '--resume'])?.replace(/^.*\//, '').replace(/\.jsonl$/, '')
   if (resumed && resumed !== sid) {
     const found = await readEntry($, resumed)
-    const parent = found && inheritOrg(id, found) ? found : undefined
+    const parent = found
+    if (parent) id.org = orgOf(parent)
     id.role = parent?.role
     if (id.role) id.roleAt = await $.clock.now()
     id.leftGroup = parent?.leftGroup

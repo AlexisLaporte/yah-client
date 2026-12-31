@@ -149,23 +149,40 @@ await run(async () => {
   // ---------- Une conversation neuve ----------
   const fresh = await start()
   await fresh.registry.writeEntry(fresh.$)
-  check('neuve : d\'aucune organisation, sans rôle à montrer', fresh.S.org === '' && entryOf(fresh.S.sid).orgId === '' && !(await fresh.cards.roles(fresh.$)).length, entryOf(fresh.S.sid))
+  check('neuve : de la première, comme avec une seule', fresh.S.org === ORG.ONE && entryOf(fresh.S.sid).orgId === ORG.ONE && (await fresh.cards.roles(fresh.$)).length > 0, entryOf(fresh.S.sid))
   await beat(dev2)
-  check('neuve : publiée nulle part', ![...(await published('ONE')), ...(await published('TWO'))].includes(fresh.S.sid))
+  check('neuve : publiée à la première seulement', (await published('ONE')).includes(fresh.S.sid) && !(await published('TWO')).includes(fresh.S.sid))
   const outils = await fresh.load('outils')
   await outils.startTools(fresh.$, async () => undefined)
   for (let i = 0; i < 100 && !outils.hasTools(); i++) await new Promise(r => setTimeout(r, 20))
+  const questions = () => at.asked.filter(text => text.includes('deux organisations')).length
   from = calls.length
-  const refused = await outils.toolCall(fresh.$, 'send', { kind: 'info', to: 'essai ops', subject: 'essai', message: 'essai' })
-  check('neuve : un envoi demande l\'organisation, et ne part pas sans elle', 'deny' in refused && at.asked.some(text => text.startsWith('De quelle organisation')) && !calls.slice(from).some(call => call.method === 'POST'), refused)
+  await outils.toolCall(fresh.$, 'send', { kind: 'info', to: 'essai ops', subject: 'essai', message: 'essai' })
+  check('neuve : un envoi part à la première, sans question', !questions() && calls.slice(from).some(call => call.place === 'ONE' && call.path === '/tools/send') && !since(from, 'TWO').some(call => call.method === 'POST'), calls.slice(from).map(call => `${call.place} ${call.path}`))
+
+  // ---------- Au premier rôle : les deux côtés, on demande ----------
   let offered: string[] = []
-  at.seen.answer = (text, options) => { if (text.startsWith('De quelle')) offered = options; return text.startsWith('De quelle') ? 'jardin' : 'Annuler' }
-  const count = at.asked.length
+  at.seen.answer = (text, options) => { if (text.includes('deux organisations')) offered = options; return 'Annuler' }
+  const cancelled = await outils.toolCall(fresh.$, 'role', { name: 'essai ops' })
+  check('nom présent des deux côtés : la question, et rien sans réponse', 'deny' in cancelled && offered.join() === 'atelier,jardin,Annuler' && !fresh.S.role && fresh.S.org === ORG.ONE, [offered, cancelled])
+  at.seen.answer = text => text.includes('deux organisations') ? 'jardin' : 'Annuler'
   const taken = await outils.toolCall(fresh.$, 'role', { name: 'essai ops' })
-  check('au premier rôle, la personne choisit entre les deux', offered.join() === 'atelier,jardin,Annuler' && fresh.S.role === 'essai ops' && fresh.S.fiche?.text.includes('jardin') && entryOf(fresh.S.sid).orgId === ORG.TWO, [offered, taken, entryOf(fresh.S.sid)])
-  await outils.toolCall(fresh.$, 'role', { name: 'essai ops' }); await outils.toolCall(fresh.$, 'send', { kind: 'info', to: 'essai dev', subject: 'essai', message: 'essai' })
-  check('ensuite, la question ne revient pas', at.asked.slice(count).filter(text => text.startsWith('De quelle')).length === 1, at.asked.slice(count))
-  check('l\'envoi est parti chez elle', calls.at(-1)!.place === 'TWO' && calls.some(call => call.place === 'TWO' && call.path === '/tools/send' && call.status === 200))
+  check('choisie : le rôle, sa fiche et l\'inscription sont de la seconde', fresh.S.role === 'essai ops' && fresh.S.fiche?.text.includes('jardin') && entryOf(fresh.S.sid).orgId === ORG.TWO && fresh.S.hasLeftOrg === true, [taken, entryOf(fresh.S.sid)])
+  const count = questions()
+  await outils.toolCall(fresh.$, 'role', { name: 'essai dev' })
+  check('avec un rôle, elle ne change plus d\'organisation', questions() === count && fresh.S.org === ORG.TWO, [fresh.S.org, at.asked.slice(-2)])
+
+  // ---------- Au premier rôle : un nom qui n'existe que dans la seconde ----------
+  const made = await send('TWO', 'POST', '/tools/role', { arguments: { write: 'essai serre', group: '_', text: 'Tu tiens la serre du jardin.' } }, { ...asMachine('TWO', 'essai dev'), 'Yah-Session': randomUUID(), 'Idempotency-Key': randomUUID() })
+  release(); await beat(boss)
+  const lone = await start()
+  const loneOutils = await lone.load('outils')
+  await loneOutils.startTools(lone.$, async () => undefined)
+  for (let i = 0; i < 100 && !loneOutils.hasTools(); i++) await new Promise(r => setTimeout(r, 20))
+  const before = questions()
+  const alone = await loneOutils.toolCall(lone.$, 'role', { name: 'essai serre' })
+  check('nom de la seconde seule : elle y passe sans question', questions() === before && lone.S.org === ORG.TWO && lone.S.role === 'essai serre' && entryOf(lone.S.sid).orgId === ORG.TWO, [made.status, alone, lone.S.org])
+  release(); await beat(dev2)
 
   // ---------- Une branche ----------
   const branch = await start(randomUUID(), `{"forkedFrom":{"sessionId":"${devTwo}"},"parentUuid":null}\n`)
@@ -262,5 +279,5 @@ await run(async () => {
   const orphan = await start(devTwo)
   from = calls.length
   const said = JSON.stringify(await (await orphan.load('outils')).toolCall(orphan.$, 'task', { action: 'list' }))
-  check('seconde retirée : sa conversation dit pourquoi, et rien ne part', /plus de connexion prête/.test(said) && !since(from, 'ONE').some(call => call.path.startsWith('/tools/')), said)
+  check('seconde retirée : sa conversation dit pourquoi, et rien ne part', /pas de connexion prête/.test(said) && !since(from, 'ONE').some(call => call.path.startsWith('/tools/')), said)
 })

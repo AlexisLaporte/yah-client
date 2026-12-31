@@ -1,4 +1,6 @@
-import { connections, followSession, isKnown, isUnchosen, labelOf, presentConnections, refreshConnections } from './connexions'
+import { connections, followSession, isKnown, isSameOrg, isShared, labelOf, refreshConnections } from './connexions'
+import type { Connection } from './connexions'
+import { findRole } from './cards'
 import { forgetNews } from './fils'
 import { forgetHistory } from './historique'
 import { retryForkRole } from './identity'
@@ -9,35 +11,37 @@ import { forgetTwins } from './twins'
 import { forgetBand } from './vues'
 
 // ---------- L'organisation d'une conversation ----------
-// Sur une machine qui a deux connexions (connexions.ts), une conversation neuve n'est d'aucune organisation : rien ne la
-// publie, et elle ne reçoit aucune consigne. La personne la choisit quand la conversation prend son premier rôle, ou parle
-// à yah pour la première fois ; elle n'en change plus. Une branche, une reprise ou un réveil ont celle de leur origine
-// (identity.ts).
+// Une conversation est de la première organisation, comme sur une machine qui n'en a qu'une. Sur une machine à deux
+// connexions (connexions.ts), elle ne passe dans la seconde qu'en prenant son premier rôle, s'il n'existe que là-bas ; si
+// le nom existe des deux côtés, la personne choisit. Une fois un rôle pris, elle n'en change plus. Une branche, une
+// reprise ou un réveil ont celle de leur origine (identity.ts).
 
 const CANCEL = 'Annuler'
 let asking: Promise<void> | undefined
 
-// Rend une fois la conversation rattachée ; une erreur si elle ne l'est pas. Une seule question à la fois.
-export function attach($: any): Promise<void> {
-  asking ??= choose($).finally(() => { asking = undefined })
+// Avant de prendre le rôle name : la conversation passe dans l'organisation qui le tient. Une seule question à la fois.
+export function attach($: any, name: string): Promise<void> {
+  asking ??= choose($, name).finally(() => { asking = undefined })
   return asking
 }
 
-async function choose($: any) {
-  if (!isUnchosen()) return
+async function choose($: any, name: string) {
+  if (!isShared() || S.role) return
   const { sid } = S
   await refreshConnections($, await $.clock.now(), true)
   await retryForkRole($)
-  if (!isUnchosen()) return
-  const ready = connections().filter(isKnown)
-  if (!ready.length) throw new Error('Aucune organisation n\'est prête sur cette machine (yah n\'a pas encore répondu, ou sa configuration est refusée) : réessaie dans une minute.')
-  const labels = ready.map(labelOf)
-  // Une seule connexion en tout : rien à choisir. Deux dont une pas prête : la question se pose, l'autre était peut-être la bonne.
-  const answer = presentConnections().length === 1 ? labels[0]
-    : await $.ui.ask('De quelle organisation est cette conversation ? Elle n\'en changera plus.', { options: [...labels, CANCEL], header: 'Organisation' }).catch(() => CANCEL)
-  const one = ready[labels.indexOf(answer)]
+  if (S.role) return
+  const holding: Connection[] = []
+  for (const one of connections().filter(isKnown)) if (await findRole($, name, one)) holding.push(one)
+  // Nulle part : la conversation reste où elle est (une fiche neuve s'y écrit).
+  if (!holding.length) return
+  const labels = holding.map(labelOf)
+  const answer = holding.length === 1 ? labels[0]
+    : await $.ui.ask(`Le rôle « ${name} » existe dans deux organisations : laquelle ? La conversation n'en changera plus.`, { options: [...labels, CANCEL], header: 'Organisation' }).catch(() => CANCEL)
+  const one = holding[labels.indexOf(answer)]
   if (!one) throw new Error('Aucune organisation choisie : rien n\'est changé.')
-  if (S.sid !== sid || !isUnchosen() || !one.org) throw new Error('La conversation ou ses connexions ont changé pendant la question : rien n\'est changé.')
+  if (S.sid !== sid || S.role || !one.org) throw new Error('La conversation ou ses connexions ont changé pendant la question : rien n\'est changé.')
+  if (isSameOrg(one.org, S.org)) return
   S.org = one.org
   followSession()
   await organisationChanged($)
