@@ -61,6 +61,14 @@ function applyIdentity(id: Identity) {
 async function inheritFromFork($: any, id: Identity, transcript: string, left?: string) {
   const forked = await forkParent($, transcript)
   id.forkLeft = forked === null ? left ?? '' : undefined
+  // Sans message encore, ce qu'on quitte (/branch) dit de quelle organisation elle peut être : d'une autre que la
+  // première, elle la garde jusqu'à savoir, pour que rien d'elle ne parte à la première ni n'en vienne. Elle n'en était
+  // pas une branche : sans rôle, elle est de la première.
+  if (forked === null && left) {
+    const quitted = await readEntry($, left)
+    if (quitted && !isSameOrg(orgOf(quitted), undefined)) id.org = orgOf(quitted)
+  }
+  if (forked === undefined) id.org = undefined
   const origin = forked ? await readEntry($, forked) : undefined
   if (!origin) return
   // Le titre d'une branche est celui que Claude Code tire de son premier message,

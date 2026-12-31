@@ -192,6 +192,19 @@ await run(async () => {
   const child = await start(randomUUID(), `{"forkedFrom":{"sessionId":"${bare}"},"parentUuid":null}\n`)
   check('branche d\'une conversation sans rôle : son organisation quand même', child.S.org === ORG.TWO && !child.S.role, child.S.org)
 
+  // ---------- Une branche sans message encore ----------
+  const early = await start(devTwo), unwritten = randomUUID(), path = `${at.B}/transcripts/${unwritten}.jsonl`
+  early.$.session.info = async () => ({ transcriptPath: path })
+  release(); await beat(boss)
+  await early.identity.adoptSession(early.$, unwritten)
+  await early.registry.writeEntry(early.$)
+  release(); await beat(early)
+  check('branche sans message : de l\'organisation qu\'elle quitte, rien d\'elle chez la première', early.S.org === ORG.TWO && entryOf(unwritten).orgId === ORG.TWO && !(await published('ONE')).includes(unwritten), [early.S.org, entryOf(unwritten)])
+  fs.writeFileSync(path, '{"parentUuid":null}\n')
+  await early.identity.retryForkRole(early.$)
+  check('pas une branche finalement : sans rôle, de la première', early.S.org === ORG.ONE && !early.S.role, [early.S.org, early.S.role])
+  release(); await beat(dev2)
+
   // ---------- Une réponse gardée ne part que vers la sienne ----------
   const vues = await dev2.load('vues')
   const question = async (who: One, place: Place) => {
