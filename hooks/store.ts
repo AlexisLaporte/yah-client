@@ -26,7 +26,8 @@ export type Text = { kind: TextKind; owner: string; version: number; body: strin
 // absent d'un cache écrit par un mod qui ne les lisait pas. groupAt : quand cette machine l'a vu dans ce groupe pour la
 // première fois sans l'avoir vu ailleurs depuis (noteGroups). team : son équipe, dont le manager est le chef ; helps : celle
 // où il intervient en plus de la sienne (helps.ts) ; null ou absent : aucune, ou un yah qui ne connaît pas les équipes.
-export type Helps = { team: string; lead: string; group: string | null }
+// craft : une équipe de métier ; la mission du rôle décide du quoi, son chef de métier de la façon de travailler.
+export type Helps = { team: string; lead: string; group: string | null; craft?: boolean }
 export type ActorRow = { name: string; group: string | null; manager: string | null; status: 'active' | 'archived'; manages: boolean; formerNames?: string[]; groupAt?: number; team?: string | null; helps?: Helps | null }
 export type ProjectRow = { name: string; status: 'active' | 'archived'; folder: string | null; color?: string }
 // Une relève : le repère de yah (since), la dernière relève complète (fullAt), et ce qu'elle tient, par clé.

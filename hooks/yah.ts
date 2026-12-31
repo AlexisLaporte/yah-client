@@ -1357,9 +1357,9 @@ function takeActor(raw: any): Taken<ActorRow> {
   // Absents : un yah qui ne connaît pas les équipes.
   const team = raw.team ?? null, helps = raw.helps ?? null
   const isTeam = (one: unknown) => typeof one === 'string' && SHORT.test(one)
-  if (!(team === null || isTeam(team)) || !(helps === null || (isTeam(helps.team) && isCardName(helps.lead) && (helps.group === null || isGroup(helps.group))))) return `yah : équipes du rôle « ${raw.name} » hors forme : pas pris`
+  if (!(team === null || isTeam(team)) || !(helps === null || (isTeam(helps.team) && isCardName(helps.lead) && (helps.group === null || isGroup(helps.group)) && (helps.craft === undefined || typeof helps.craft === 'boolean')))) return `yah : équipes du rôle « ${raw.name} » hors forme : pas pris`
   const name = raw.name.normalize('NFC')
-  return [key(name), { name, group: raw.group, manager: raw.manager === null ? null : raw.manager.normalize('NFC'), status: raw.status, manages: raw.manages, formerNames: raw.formerNames === undefined ? [] : raw.formerNames.map((one: string) => one.normalize('NFC')), team, helps: helps && { team: helps.team, lead: helps.lead.normalize('NFC'), group: helps.group } }]
+  return [key(name), { name, group: raw.group, manager: raw.manager === null ? null : raw.manager.normalize('NFC'), status: raw.status, manages: raw.manages, formerNames: raw.formerNames === undefined ? [] : raw.formerNames.map((one: string) => one.normalize('NFC')), team, helps: helps && { team: helps.team, lead: helps.lead.normalize('NFC'), group: helps.group, ...(helps.craft ? { craft: true } : {}) } }]
 }
 
 function takeProject(raw: any): Taken<ProjectRow> {

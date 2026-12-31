@@ -97,6 +97,18 @@ await run(async () => {
   const same = await told(semis)
   check('même groupe : ses deux chefs, sans second brief', part(same.book, 'Tes deux chefs').includes('- serre eau (') && !same.book.includes('où tu interviens\n(') && !same.book.includes('Le brief du jardin.') && same.book.split('- serre eau (').length === 2, same.book)
 
+  // ---------- Une équipe de métier : sa mission dit quoi, le chef du métier comment ----------
+  await put('serre semis', { helps: 'jardin' })
+  await here.pull(semis)
+  const craftPath = here.base + '/yah/releve.json', craftCache = readJson(craftPath)
+  for (const one of Object.values(craftCache.actors.items) as any[]) if (one.helps) one.helps.craft = true
+  fs.writeFileSync(craftPath, JSON.stringify(craftCache)); fs.utimesSync(craftPath, 2, 2)
+  const craft = await told(semis)
+  check('métier : la phrase, sans le brief du groupe de son chef', /« jardin [^»]+ » tient la façon de travailler de ton métier ; ta mission et tes tâches restent à « serre cto », qui dit quoi faire/.test(craft.book) && !craft.book.includes('Le brief du jardin.') && !craft.book.includes('dit quoi y faire'), craft.book)
+  check('métier : le chef de sa mission dit quoi faire', part(craft.book, 'Tes deux chefs').includes('il dit quoi faire et dans quel ordre') && !craft.card.includes('où tu interviens'), [craft.book, craft.card])
+  const master = await told(other)
+  check('métier : son chef le voit à part, sans ses tâches', part(master.book, 'Ton métier, dans leur mission').includes('tu tiens sa façon de travailler, pas ses tâches') && !part(master.book, 'Tes exécutants').includes('serre semis'), master.book)
+
   // ---------- Il n'y intervient plus ; puis un yah qui ne connaît pas les équipes ----------
   await put('serre semis', { helps: null })
   await here.pull(semis)

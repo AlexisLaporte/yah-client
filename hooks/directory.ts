@@ -62,17 +62,20 @@ async function buildDirectory($: any): Promise<{ directory: Directory | null; re
   // Ses deux chefs, s'il intervient dans une seconde équipe ; ceux qui interviennent dans la sienne.
   const helps = S.fiche?.helps
   const lead = helps && (all.find(one => key(one.name) === key(helps.lead)) ?? bareRole(helps.lead, helps.group))
-  const helpers = (await helpersOf($, all)).filter(one => one !== boss)
+  const helping = await helpersOf($, all)
+  const helpers = helping.helpers.filter(one => one !== boss)
   const reports = mine.filter(one => one !== boss && isUnder(one, S.fiche?.name))
-  const sisters = mine.filter(one => one !== boss && one !== lead && !helpers.includes(one) && !reports.includes(one) && isUnder(one, bossName))
-  const rest = mine.filter(one => one !== boss && one !== lead && !helpers.includes(one) && !reports.includes(one) && !sisters.includes(one))
-  const chiefNote = (one: Role) => (one === lead ? ` · chef de l'équipe « ${helps!.team} », où tu interviens : il dit quoi y faire et dans quel ordre`
-    : ` · chef de ton équipe${S.fiche?.team ? ` « ${S.fiche.team} »` : ''} : il tient ta fiche et ta façon de travailler`)
+  const craftsmen = helping.craftsmen.filter(one => one !== boss && !reports.includes(one))
+  const sisters = mine.filter(one => one !== boss && one !== lead && !helpers.includes(one) && !craftsmen.includes(one) && !reports.includes(one) && isUnder(one, bossName))
+  const rest = mine.filter(one => one !== boss && one !== lead && !helpers.includes(one) && !craftsmen.includes(one) && !reports.includes(one) && !sisters.includes(one))
+  const chiefNote = (one: Role) => (one === lead
+    ? helps!.craft ? ` · chef de ton métier, l'équipe « ${helps!.team} » : il tient la façon de travailler` : ` · chef de l'équipe « ${helps!.team} », où tu interviens : il dit quoi y faire et dans quel ordre`
+    : ` · chef de ton équipe${S.fiche?.team ? ` « ${S.fiche.team} »` : ''} : il ${helps?.craft ? 'dit quoi faire et dans quel ordre' : 'tient ta fiche et ta façon de travailler'}`)
   const helperNote = (one: Role) => (helpers.includes(one) ? ` · intervient chez toi${one.team ? `, son équipe est « ${one.team} »` : ''}` : '')
   const chiefs: [string, Role[], ((one: Role) => string)?] = lead ? [boss ? 'Tes deux chefs' : 'Ton chef dans une autre équipe', boss ? [boss, lead] : [lead], chiefNote]
     : ['Ton superviseur', boss ? [boss] : []]
-  const sections: [string, Role[], ((one: Role) => string)?][] = [chiefs, ['Tes exécutants', [...reports, ...helpers], helperNote], ['Tes sœurs (même superviseur)', sisters],
-    [reports.length || helpers.length || sisters.length || boss || lead ? 'Le reste du groupe' : 'Les rôles du groupe', rest]]
+  const sections: [string, Role[], ((one: Role) => string)?][] = [chiefs, ['Tes exécutants', [...reports, ...helpers], helperNote], ['Ton métier, dans leur mission', craftsmen, () => ' · tu tiens sa façon de travailler, pas ses tâches'], ['Tes sœurs (même superviseur)', sisters],
+    [reports.length || helpers.length || craftsmen.length || sisters.length || boss || lead ? 'Le reste du groupe' : 'Les rôles du groupe', rest]]
   const body: string[] = []
   for (const [title, list, note] of sections) if (list.length) body.push(`## ${title}\n${(await directoryLines($, list, false, note)).join('\n')}`)
   const text = `# Annuaire des rôles du groupe « ${group} »\n` +
@@ -101,7 +104,7 @@ function teamRules(boss: string | undefined, helps: Helps | undefined, reports: 
     lines.push(`Tu restes dans ton périmètre. Un besoin voisin, tu le remontes à « ${boss} », ou tu l'adresses à la session qui tient ce domaine.`)
     lines.push(`Fini ou bloqué, tu en informes « ${boss} » avec l'outil ${WRITE_TOOL}, sans lui poser de question. Une décision qui revient à la personne, tu la lui poses toi-même et tu le dis à « ${boss} ».`)
   }
-  if (helps) lines.push(`Fini ou bloqué sur le travail de l'équipe « ${helps.team} », où tu interviens, c'est « ${helps.lead} » que tu en informes, de la même façon.`)
+  if (helps && !helps.craft) lines.push(`Fini ou bloqué sur le travail de l'équipe « ${helps.team} », où tu interviens, c'est « ${helps.lead} » que tu en informes, de la même façon.`)
   if (reports) {
     lines.push('Tu planifies, répartis, arbitres et agrèges, sans travailler dans le périmètre de tes exécutants. Pour chercher, lire ou vérifier, tu passes par un sous-agent.')
     lines.push('« Où on en est ? » : tu interroges les exécutants sans nouvelles fraîches, puis tu rends une seule synthèse.')
