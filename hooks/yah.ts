@@ -1,3 +1,5 @@
+import { liveState, refuseLive } from './direct-etat'
+import type { LiveState } from './direct-etat'
 import { DETAIL_MAX, ORG_ID, clip, connections, followSession, isKnown, isSessionOwn, machineDir, noConnection, pathOf, preferencesPath, refreshConnections, sayWhich, sessionConnection, setOrganisation, sourceOf, stateDir } from './connexions'
 import type { Connection, Link } from './connexions'
 import { MACHINE, SHORT, SID, entries, isAlive, isWaiting, readEntry, registryEntries, saneRemote } from './registry'
@@ -646,7 +648,7 @@ async function cwdOf($: any, entry: Entry, isOpen: boolean): Promise<string | un
 // avant son premier message ; la dernière fermée d'un rôle, même sans transcript, avec resumable: false ; les
 // autres fermées, seulement avec leur transcript. Ses lettres et ses demandes, yah les tire des fils.
 // sig : ce qui la change, hors du battement des sessions ouvertes, qui bouge sans cesse.
-type Snapshot = { mod: string; sessions: unknown[]; sig: string }
+type Snapshot = { mod: string; sessions: unknown[]; live?: LiveState; sig: string }
 
 export async function snapshotOf($: any, now: number, via: Link = sessionConnection()): Promise<Snapshot> {
   const order = (a: { session: { closedAt: number | null; at: number } }, b: typeof a) =>
@@ -673,12 +675,21 @@ export async function snapshotOf($: any, now: number, via: Link = sessionConnect
   }
   // La version tirée sur la machine : celle de son disque.
   const { version: mod } = await diskMod($)
-  const sig = JSON.stringify({ mod, sessions: sessions.map(one => ({ ...one, at: one.closedAt === null ? 0 : one.at })) })
-  return { mod, sessions, sig }
+  // yah-live ne parle qu'à la première connexion de la machine.
+  const live = via!.isFirst ? await liveState($, now) : undefined
+  const sig = JSON.stringify({ mod, live, sessions: sessions.map(one => ({ ...one, at: one.closedAt === null ? 0 : one.at })) })
+  return { mod, sessions, ...(live ? { live } : {}), sig }
 }
 
 async function publish($: any, via: Connection, snapshot: Snapshot, held: Held, now: number) {
-  const reply = await call($, 'PUT', `/machines/${configOf(via)!.machine}/sessions`, { body: { mod: snapshot.mod, sessions: snapshot.sessions }, isWrite: true, held }, via)
+  const put = (live?: LiveState) => call($, 'PUT', `/machines/${configOf(via)!.machine}/sessions`, { body: { mod: snapshot.mod, sessions: snapshot.sessions, ...(live ? { live } : {}) }, isWrite: true, held }, via)
+  let reply = await put(snapshot.live)
+  // Le refus nomme le champ : un autre refus ne se rejoue pas.
+  if (reply.status === 422 && snapshot.live && /\blive\b/.test(JSON.stringify(reply.body ?? ''))) {
+    await logOnce($, `yah : l'état du direct est refusé (${detailOf(reply)}) ; les sessions sont publiées sans lui`, via)
+    refuseLive(now)
+    reply = await put()
+  }
   if (reply.status !== 200) throw new Error(`publication des sessions refusée (${reply.status}) : ${detailOf(reply)}`)
   via.cycle.published = { sig: snapshot.sig, at: now }
 }
