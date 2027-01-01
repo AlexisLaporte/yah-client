@@ -277,7 +277,7 @@ async def serve(home: Path) -> None:
     while True:
         started, is_renewed, most = time.monotonic(), False, RETRY_MAX_S
         try:
-            async with connect(settings.url, additional_headers=settings.headers, user_agent_header="yah-live/0.2.0", max_size=65536,
+            async with connect(settings.url, additional_headers=settings.headers, user_agent_header="yah-live/0.3.0", max_size=65536,
                                compression="deflate", open_timeout=10, ping_interval=10, ping_timeout=10, close_timeout=2) as link:
                 log.info("relié à yah")
                 await Live(link, permit, sign).run()

@@ -7,6 +7,7 @@ import { refreshDirectory } from './directory'
 import { findDirGroup } from './groups'
 import { readReleve } from './store'
 import { prepareConnections } from './connexions'
+import { installLive } from './direct-installe'
 import { groupOf, loadIdentity } from './identity'
 import { LINE_HEAD, isLineTurn } from './fils'
 import { WAKE, defaultMaxOpen, threshold } from './wake'
@@ -1245,7 +1246,7 @@ async function beat($: any) {
   await dropLeftOrg($)
   // Aucun outil déclaré (rien de gardé sur le poste, yah muet au démarrage) : relus à chaque battement.
   if (!hasTools()) await refreshTools($)
-  await tick($).catch((err: any) => tickFailed($, err)).finally(() => { isBeating = false })
+  await tick($).then(() => installLive($)).catch((err: any) => tickFailed($, err)).finally(() => { isBeating = false })
 }
 let lastTickError = ''
 async function tickFailed($: any, err: any) {
