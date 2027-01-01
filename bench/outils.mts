@@ -87,6 +87,7 @@ const yah = await import(M + '/yah')
 const threadsMod = await import(M + '/threads')
 const fils = await import(M + '/fils')
 const vues = await import(M + '/vues')
+const jours = await import(M + '/jours')
 const tasks = await import(M + '/tasks')
 // Chaque appel d'outil passe par runTool, comme dans une session, et il est chronométré (TEMPS à la fin).
 ;(globalThis as any).h = (type: any, props: any, ...children: any[]) => ({ type, props: props ?? {}, children: children.flat(Infinity) })
@@ -613,14 +614,83 @@ try {
       await pull()
       check(`rendre, ${who} : la session la clôt elle-même`, (await thread(id)).status === 'faite', await thread(id))
     }
-    // « Lu, revient… » : la tâche quitte le bandeau jusqu'à son jour, sans tour pour la session.
+    // « Plus tard » : les jours proposés et la date tapée, le même jour n'y est qu'une fois.
+    {
+      const friday = new Date(2027, 0, 1, 9).getTime()
+      const said = (due?: string) => jours.dayChoices(friday, due).map((d: any) => `${d.label}=${d.until}`).join(' | ')
+      check('plus tard : échéance à venir en tête, puis demain, lundi, une semaine', said('2027-01-12') === 'Le 12 janvier, jour prévu=2027-01-12 | Demain=2027-01-02 | Lundi=2027-01-04 | Dans une semaine=2027-01-08', said('2027-01-12'))
+      check('plus tard : deux choix le même jour n\'en font qu\'un, le premier ; une échéance passée ne se propose pas', said('2027-01-02') === 'Le 2 janvier, jour prévu=2027-01-02 | Lundi=2027-01-04 | Dans une semaine=2027-01-08' && said('2026-12-01').startsWith('Demain='), [said('2027-01-02'), said('2026-12-01')])
+      const typed = ['12/01', '12 janvier', '2027-01-12', '1er février', '31/02', '01/01', '30/12/2026', 'bientôt'].map(t => jours.typedDay(t, friday))
+      check('autre jour : lu, ou rien quand c\'est illisible ou pas après aujourd\'hui', JSON.stringify(typed) === JSON.stringify(['2027-01-12', '2027-01-12', '2027-01-12', '2027-02-01', null, null, null, null]) && jours.typedDay('05/01', new Date(2026, 11, 28).getTime()) === '2027-01-05' && jours.typedDay('05/01', new Date(2027, 0, 10).getTime()) === undefined && jours.longDay('2027-01-12') === 'mardi 12 janvier 2027', typed)
+    }
+    // Le bandeau dessiné : les boutons dans l'ordre du site, « Plus tard » ouvre les jours, le choix range.
+    {
+      const id = num(await outils.taskTool($, { action: 'create', subject: 'Relire le bon', due: '2099-01-05' }))
+      await outils.taskTool($, { action: 'update', id, turn: 'personne', result: 'Dis si le bon est juste.', options: ['Juste'] })
+      await inBand(id)
+      const regs: any[] = []
+      regMod.register(((event: string, m: any, hook?: any) => { regs.push({ event, matcher: hook ? m : undefined, hook: hook ?? m }); return { catch: () => undefined } }) as any, {} as any)
+      const hookFor = (event: string, component: string) => regs.find(one => one.event === event && one.matcher?.component === component && (component !== 'Pane' || one.matcher.requestId === 'band'))!.hook
+      const resolved = $.ui.resolve
+      $.ui.resolve = () => ({ Box: 'Box', Text: 'Text', Button: 'Button', Input: 'Input' })
+      const text = (n: any): string => n == null || n === false ? '' : typeof n !== 'object' ? String(n) : Array.isArray(n) ? n.map(text).join('') : (n.props?.label ? `[${n.props.label}]` : '') + (n.children ?? []).map(text).join(n.type === 'Box' && n.props.flexDirection === 'column' ? '\n' : '')
+      const panes = $.ui.panes
+      $.ui.panes = async () => []
+      const draw = async () => text(await hookFor('ui.render', 'AbovePrompt')($, { surface: 'terminal', props: {} }, async () => null))
+      const press = async (key: string) => { await hookFor('ui.key', 'AbovePrompt')($, { key, component: 'AbovePrompt' }, async () => ({})); await sleep(300) }
+      T.isBandHidden = false
+      T.bandAt = T.band.findIndex((x: any) => x.id === id)
+      const first = await draw()
+      console.log(first)
+      check('bandeau : les réponses, C\'est fait, Répondre, Non fais-le toi, Plus tard, puis à part', /\[1\. Juste\].*\[8\. C'est fait\].*\[E\. Répondre\].*\[5\. Plus tard\].*\[A\. Agrandir\]/s.test(first) && !first.includes('Annuler') && !first.includes('revient'), first)
+      await press('5')
+      const days = await draw()
+      console.log(days)
+      check('plus tard : les jours, rien de rangé', days.includes('[1. Le 5 janvier, jour prévu][2. Demain]') && days.includes('Autre jour]') && days.includes('[C. Annuler]') && !days.includes("C'est fait") && !(await thread(id)).reminders?.length, days)
+      await press('8')
+      check('plus tard : un chiffre sans bouton ne fait rien', (await thread(id)).status === 'ouverte', await thread(id))
+      await press('2')
+      await pull()
+      const seen = await thread(id)
+      check('plus tard : le choix range au jour dit', seen.status === 'ouverte' && JSON.stringify(seen.reminders) === JSON.stringify([jours.dayChoices(Date.now())[0]!.until]) && !(await inBand(id)), seen)
+      // « Autre jour » : la date se tape dans la vue, se relit en clair, puis se confirme.
+      {
+        const other = num(await outils.taskTool($, { action: 'create', subject: 'Commander les plants' }))
+        await outils.taskTool($, { action: 'update', id: other, turn: 'personne', result: 'Quand tu peux.' })
+        await inBand(other)
+        T.bandAt = T.band.findIndex((x: any) => x.id === other)
+        const opened = $.ui.open
+        const focused = $.ui.focus
+        $.ui.focus = async () => ({})
+        $.ui.open = async () => ({ isPlaced: true })
+        const find = (n: any, label: string): any => !n || typeof n !== 'object' ? undefined : Array.isArray(n) ? n.map(one => find(one, label)).find(Boolean) : n.props?.label === label ? n : find(n.children, label)
+        const tree = () => hookFor('ui.render', 'Pane')($, { surface: 'terminal', props: {} }, async () => null)
+        const typeKey = async (key: string) => { let passed = false; await hookFor('ui.key', 'Pane')($, { key, component: 'Pane', requestId: 'band' }, async () => { passed = true; return {} }); await sleep(100); return passed }
+        await press('5'); await press('4')
+        check('autre jour : le champ de date, dans la vue, sans bouton à chiffre', !!find(await tree(), 'Jour') && await typeKey('1') && !(await thread(other)).reminders?.length, text(await tree()))
+        find(await tree(), 'Jour').props.onSubmit('bientôt'); await sleep(100)
+        check('autre jour : date illisible, rien ne part et c\'est dit', text(await tree()).includes('Date illisible ou passée : rien n\'est parti.') && !(await thread(other)).reminders?.length, text(await tree()))
+        find(await tree(), 'Jour').props.onSubmit('12/03/2099'); await sleep(100)
+        check('autre jour : relue en clair avant l\'envoi', text(await tree()).includes('Elle reviendra jeudi 12 mars 2099.') && !(await thread(other)).reminders?.length, text(await tree()))
+        await typeKey('1'); await sleep(200); await pull()
+        check('autre jour : confirmée, elle est rangée à ce jour', JSON.stringify((await thread(other)).reminders) === '["2099-03-12"]', await thread(other))
+        $.ui.open = opened
+        await sleep(400)
+        $.ui.focus = focused ?? (async () => ({}))
+        await outils.taskTool($, { action: 'update', id: other, status: 'dropped', result: 'essai fini' }).catch(() => undefined)
+      }
+      $.ui.resolve = resolved
+      $.ui.panes = panes
+      await outils.taskTool($, { action: 'update', id, status: 'dropped', result: 'essai fini' }).catch(() => undefined)
+    }
+    // Ranger : la tâche quitte le bandeau jusqu'à son jour, sans tour pour la session.
     if (taskDef.inputSchema.properties.options) {
       const id = num(await outils.taskTool($, { action: 'create', subject: 'Préparer la réunion', due: '2099-01-05' }))
       await outils.taskTool($, { action: 'update', id, turn: 'personne', result: 'Le jour venu.' })
       const shown = await inBand(id)
-      check('ranger : le bouton dit le jour de l\'échéance', shown?.putOffUntil === '2099-01-05' && shown?.putOffLabel === 'Lu, revient le 05/01', shown)
+      check('ranger : la tâche porte son échéance, que « Plus tard » propose', shown?.due === '2099-01-05' && jours.dayChoices(Date.now(), shown.due)[0]?.label === 'Le 5 janvier, jour prévu', shown)
       submitted.length = 0
-      const refused = await refusal(() => vues.bandAct($, id, undefined, false, false, shown.putOffUntil))
+      const refused = await refusal(() => vues.bandAct($, id, undefined, false, false, shown.due))
       await sleep(300)
       await pull()
       let seen = await thread(id)
@@ -640,7 +710,7 @@ try {
       const later = num(await outils.taskTool($, { action: 'create', subject: 'Confirmer la salle' }))
       const given = await outils.taskTool($, { action: 'update', id: later, turn: 'personne', result: 'Rien à faire avant.', when: '2099-02-01', why: 'la réunion est ce jour-là' })
       const unread = await inBand(later)
-      check('rangée en la donnant : un message à lire, sans les boutons d\'une tâche', unread?.status === 'to_read' && !unread.putOffUntil && !unread.isShared, { given, unread })
+      check('rangée en la donnant : un message à lire, sans les boutons d\'une tâche', unread?.status === 'to_read' && !unread.isShared, { given, unread })
       await vues.bandAct($, later, undefined)
       await sleep(300)
       await pull()

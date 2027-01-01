@@ -29,6 +29,7 @@ import { restart } from './restart'
 import { setChime } from './chime'
 import { clip, exec, hhmm, key, launchArgs, plain } from './util'
 import { URGENCY_COLOR, dayOf, marksText, shortDay } from './urgency'
+import { dayChoices, longDay, typedDay, type DayChoice } from './jours'
 import type { ToolName, Tools } from './yah'
 
 // Le bandeau est compact : la phrase qui compte, sur deux lignes au plus ;
@@ -207,7 +208,10 @@ function paneCurrent(pane: PaneId, items: PaneItem[] = paneItems(pane)): PaneIte
 // son bouton « 1. Lu », qu'Entrée presse.
 function focusKey(item: PaneItem) {
   if (item.kind === 'reread') return `reread:${item.task.id}:read`
-  return item.kind === 'band' ? answerKey(item.task.id) : `pane:comment:${item.task.id}:${commentRound}`
+  if (item.kind !== 'band') return `pane:comment:${item.task.id}:${commentRound}`
+  const later = laterOf(item.task)
+  if (!later) return answerKey(item.task.id)
+  return later.until ? 'band:day:ok' : later.isTyping ? dayKey(item.task.id) : 'band:day:0'
 }
 
 // Le champ de l'élément choisi du panneau est vide, ou il n'a pas de champ (une réponse à relire).
@@ -254,6 +258,8 @@ async function bandRespond($: any, id: number | undefined) {
     $.ui.toast(held)
     return
   }
+  // Répondre abandonne le choix du jour ; « Autre jour » passe par ici pour ouvrir sa date.
+  if (putting && !putting.isTyping) putting = undefined
   const at = id === undefined ? -1 : T.band.findIndex(one => one.id === id)
   if (at >= 0) {
     T.bandAt = at
@@ -323,7 +329,21 @@ function hasTasks() {
 // prochaine question ou information, ou jusqu'à l'ouverture de la vue d'ensemble, où elle reste.
 // La session n'en sait rien : « 9. Écarter », lui, lui répond « pas de réponse ».
 async function bandCancel($: any) {
+  if (putting) {
+    putting = undefined
+    answerRound++
+    $.ui.invalidate('ui.render')
+    if (await isPaneOpen($, BAND_PANE)) focusPane($, BAND_PANE)
+    return
+  }
   if (await isPaneOpen($, BAND_PANE)) {
+    if (!isDraftEmpty(BAND_PANE) && paneCurrent(BAND_PANE)?.kind === 'band') {
+      answerRound++
+      drafts.clear()
+      $.ui.invalidate('ui.render')
+      focusPane($, BAND_PANE)
+      return
+    }
     await $.ui.close({ id: BAND_PANE })
     return
   }
@@ -345,6 +365,7 @@ async function bandAnswer($: any, id: number, answer: string | undefined, isDone
     $.ui.toast(err?.message ?? String(err))
     return
   }
+  putting = undefined
   if (!T.band.length && !T.reread.length) {
     await $.ui.close({ id: BAND_PANE })
     return
@@ -401,9 +422,9 @@ function isHandable(task: Task) {
   return isTodo(task) && !!task.isHandable
 }
 
-// Les chiffres des boutons de réponse, pour l'aide : « 1, 2 ou 9 » (5 : la ranger jusqu'à un jour ; 6 : la rendre à l'agent ; 8 : c'est fait, d'une tâche ; 9 : écarter, sauf à deux).
+// Les chiffres des boutons de réponse, pour l'aide : « 1, 2 ou 9 » (5 : « Plus tard », le choix du jour ; 6 : la rendre à l'agent ; 8 : c'est fait, d'une tâche ; 9 : écarter, sauf à deux).
 function answerDigits(task: Task) {
-  const digits = [...bandChoices(task).map((_, at) => String(at + 1)), ...(isTodo(task) && task.putOffUntil ? ['5'] : []), ...(isHandable(task) ? ['6'] : []), ...(isTodo(task) ? ['8'] : []), ...(task.isShared ? [] : ['9'])]
+  const digits = [...bandChoices(task).map((_, at) => String(at + 1)), ...(isTodo(task) ? ['8'] : []), ...(isHandable(task) ? ['6'] : []), ...(isTodo(task) ? ['5'] : []), ...(task.isShared ? [] : ['9'])]
   return digits.length > 1 ? `${digits.slice(0, -1).join(', ')} ou ${digits.at(-1)}` : digits[0]!
 }
 
@@ -418,6 +439,15 @@ function answerHelp(task: Task) {
 // 9 écarter ; undefined si aucun bouton ne le porte. Les mêmes dans le bandeau et dans la vue
 // d'ensemble (isBig). Répondre, agrandir et annuler ont des lettres (letterAction).
 function digitAction($: any, task: Task, digit: number, isBig: boolean): (() => Promise<unknown>) | undefined {
+  // Le choix du jour ouvert : les chiffres sont ses boutons, et aucun autre geste n'est montré.
+  const later = laterOf(task)
+  if (later) {
+    if (later.until) return digit === 1 ? () => bandAnswer($, task.id, undefined, false, false, later.until) : undefined
+    if (later.isTyping) return undefined
+    const day = later.days[digit - 1]
+    if (day) return () => bandAnswer($, task.id, undefined, false, false, day.until)
+    return digit === later.days.length + 1 ? () => typeDay($, task.id) : undefined
+  }
   if (digit === 7) {
     if (T.band.length < 2) return undefined
     const following = T.band[(T.band.findIndex(one => one.id === task.id) + 1) % T.band.length]!
@@ -427,7 +457,7 @@ function digitAction($: any, task: Task, digit: number, isBig: boolean): (() => 
   // Toujours là : la personne peut ne pas répondre ; la session l'apprend et ne repose pas la question.
   // À deux, écarter abandonnerait le travail de la session. « C'est fait » a un autre chiffre : 9, par
   // habitude, la clorait sans qu'elle le veuille.
-  if (digit === 5 && isTodo(task) && task.putOffUntil) return () => bandAnswer($, task.id, undefined, false, false, task.putOffUntil)
+  if (digit === 5 && isTodo(task)) return () => openDays($, task)
   if (digit === 6 && isHandable(task)) return () => bandAnswer($, task.id, undefined, false, true)
   if (digit === 8 && isTodo(task)) return () => bandAnswer($, task.id, undefined, true)
   if (digit === 9 && task.isShared) return undefined
@@ -457,59 +487,126 @@ async function bandSubmit($: any, task: Task, value: string, isBig: boolean) {
 // La demande dont « L'échange avant » est déplié dans la vue d'ensemble.
 let openBefore: number | undefined
 
+// « Plus tard » ne range rien : il ouvre les jours, et le choix range. days : ceux proposés ; isTyping :
+// « Autre jour », la date se tape dans la vue ; until : la date tapée, relue en clair avant l'envoi.
+let putting: { id: number; days: DayChoice[]; isTyping?: boolean; until?: string; isRefused?: boolean } | undefined
+const laterOf = (task: Task) => (putting?.id === task.id && isTodo(task) && !task.held ? putting : undefined)
+
+async function openDays($: any, task: Task) {
+  putting = { id: task.id, days: dayChoices(await $.clock.now(), task.due) }
+  $.ui.invalidate('ui.render')
+  if (await isPaneOpen($, BAND_PANE)) focusPane($, BAND_PANE)
+}
+
+async function typeDay($: any, id: number) {
+  if (putting?.id !== id) return
+  putting.isTyping = true
+  $.ui.invalidate('ui.render')
+  await bandRespond($, id)
+  focusPane($, BAND_PANE)
+}
+
+async function submitDay($: any, id: number, value: string) {
+  if (putting?.id !== id || !value.trim()) return
+  const until = typedDay(value, await $.clock.now())
+  putting.until = until
+  putting.isRefused = !until
+  answerRound++
+  $.ui.invalidate('ui.render')
+  focusPane($, BAND_PANE)
+}
+
+const dayKey = (id: number) => `band:day:${id}:${answerRound}`
+
+// Les boutons du choix du jour, à la place des réponses ; « C. Annuler » le referme, rien n'est parti.
+function dayControls($: any, e: any, task: Task, later: NonNullable<typeof putting>, isBig: boolean) {
+  const { Box, Button, Input, Text } = $.ui.resolve(e)
+  const press = (digit: number) => () => void digitAction($, task, digit, isBig)?.()
+  const cancel = <Box key="band:buttons" flexWrap="wrap"><Button key="band:cancel" hotkey="c" label="C. Annuler" onPress={() => void bandCancel($)} /></Box>
+  if (later.until) {
+    return [
+      <Text key="band:day:read">Elle reviendra {longDay(later.until)}.</Text>,
+      <Box key="band:answers" flexWrap="wrap"><Button key="band:day:ok" hotkey="1" label="1. Confirmer" autoFocus={isBig} onPress={press(1)} /></Box>,
+      cancel,
+    ]
+  }
+  if (later.isTyping) {
+    return [
+      later.isRefused && <Text key="band:day:refused" color="warning">Date illisible ou passée : rien n'est parti.</Text>,
+      isBig
+        ? <Input key={dayKey(task.id)} autoFocus label="Jour" placeholder="12/01 ou 12 janvier, puis Entrée" onSubmit={(value: string) => void submitDay($, task.id, value)} />
+        : <Text key="band:day:where" dimColor>Autre jour : la date se tape dans la vue d'ensemble ({OVERVIEW_KEY}).</Text>,
+      cancel,
+    ]
+  }
+  return [
+    <Box key="band:answers" flexWrap="wrap">
+      {later.days.map((day, at) => (
+        <Button key={`band:day:${at}`} hotkey={String(at + 1)} label={`${at + 1}. ${day.label}`} autoFocus={isBig && at === 0} onPress={press(at + 1)} />
+      ))}
+      <Button key="band:day:other" hotkey={String(later.days.length + 1)} label={`${later.days.length + 1}. Autre jour`} onPress={press(later.days.length + 1)} />
+    </Box>,
+    cancel,
+  ]
+}
+
 // La hauteur des champs de réponse et de commentaire, en lignes : de quoi relire ce qu'on tape.
 const ANSWER_ROWS = 2
 
-// Les boutons d'une question ou d'une information : ses réponses, puis « E. Répondre », « A. Agrandir »
-// (pas dans la vue d'ensemble, déjà agrandie), « C. Annuler », « 7. Suivante », « 8. C'est fait » (une tâche)
-// et « 9. Écarter » (sauf à deux) ; les mêmes dans le bandeau et dans la vue d'ensemble (isBig), qui seule a le champ de réponse.
+// Les boutons d'une question ou d'une information, dans l'ordre du site : ses réponses, « 8. C'est fait »
+// (une tâche), « E. Répondre », « 6. Non, fais-le toi » (si permis), « 5. Plus tard » (une tâche) et
+// « 9. Écarter » (sauf à deux) ; à part, ce qui ne répond pas : « 7. Suivante », « A. Agrandir » (pas dans
+// la vue d'ensemble, déjà agrandie) et « C. Annuler », seulement s'il y a une saisie à annuler. Les mêmes
+// dans le bandeau et dans la vue d'ensemble (isBig), qui seule a le champ de réponse.
 function bandControls($: any, e: any, task: Task, isBig: boolean) {
   const { Box, Button, Input, Text } = $.ui.resolve(e)
   const press = (digit: number) => () => void digitAction($, task, digit, isBig)?.()
   const field = answerKey(task.id)
-  // Pas de réponse possible d'ici : la raison, et de quoi passer ou refermer.
+  const later = laterOf(task)
+  if (later) return dayControls($, e, task, later, isBig)
+  const aside = [
+    T.band.length > 1 && <Button key="band:next" hotkey="7" label="7. Suivante" onPress={press(7)} />,
+    !isBig && <Button key="band:big" hotkey="a" label="A. Agrandir" onPress={() => void toggleOverview($)} />,
+    isBig && !!(drafts.get(field) ?? '').trim() && <Button key="band:cancel" hotkey="c" label="C. Annuler" onPress={() => void bandCancel($)} />,
+  ]
+  // Pas de réponse possible d'ici : la raison, et de quoi passer ou agrandir.
   if (task.held) {
     return [
       <Text key="band:held" color="warning">{task.held}</Text>,
-      <Box key="band:buttons" flexWrap="wrap">
-        {!isBig && <Button key="band:big" hotkey="a" label="A. Agrandir" onPress={() => void toggleOverview($)} />}
-        <Button key="band:cancel" hotkey="c" label="C. Annuler" onPress={() => void bandCancel($)} />
-        {T.band.length > 1 && <Button key="band:next" hotkey="7" label="7. Suivante" onPress={press(7)} />}
-      </Box>,
+      <Box key="band:buttons" flexWrap="wrap">{aside}</Box>,
     ]
   }
-  // Les réponses d'abord, sur leurs lignes ; les boutons toujours là, à part.
   return [
-    (bandChoices(task).length > 0 || isTodo(task)) && <Box key="band:answers" flexWrap="wrap">
+    <Box key="band:answers" flexWrap="wrap">
       {bandChoices(task).map((label, at) => (
         <Button key={`band:${task.id}:${at}`} hotkey={String(at + 1)} label={`${at + 1}. ${label}`} onPress={press(at + 1)} />
       ))}
-      {isHandable(task) && <Button key="band:hand" hotkey="6" label={`6. ${HAND}`} onPress={press(6)} />}
       {isTodo(task) && <Button key="band:done" hotkey="8" label={`8. ${DONE}`} onPress={press(8)} />}
-    </Box>,
-    <Box key="band:buttons" flexWrap="wrap">
       <Button key="band:respond" hotkey="e" label="E. Répondre" onPress={() => void bandRespond($, task.id)} />
-      {!isBig && <Button key="band:big" hotkey="a" label="A. Agrandir" onPress={() => void toggleOverview($)} />}
-      <Button key="band:cancel" hotkey="c" label="C. Annuler" onPress={() => void bandCancel($)} />
-      {T.band.length > 1 && <Button key="band:next" hotkey="7" label="7. Suivante" onPress={press(7)} />}
-      {isTodo(task) && task.putOffUntil && <Button key="band:later" hotkey="5" label={`5. ${task.putOffLabel}`} onPress={press(5)} />}
+      {isHandable(task) && <Button key="band:hand" hotkey="6" label={`6. ${HAND}`} onPress={press(6)} />}
+      {isTodo(task) && <Button key="band:later" hotkey="5" label="5. Plus tard" onPress={press(5)} />}
       {!task.isShared && <Button key="band:drop" hotkey="9" label="9. Écarter" onPress={press(9)} />}
     </Box>,
+    <Box key="band:buttons" flexWrap="wrap">{aside}</Box>,
     isBig && <Input key={field} autoFocus label="Réponse" rows={ANSWER_ROWS}
       placeholder={answerHelp(task)}
-      onInput={(value: string) => void drafts.set(field, value)}
+      onInput={(value: string) => {
+        const was = !!(drafts.get(field) ?? '').trim()
+        drafts.set(field, value)
+        // « C. Annuler » paraît avec la saisie, et part avec elle.
+        if (was !== !!value.trim()) $.ui.invalidate('ui.render')
+      }}
       onSubmit={(value: string) => void bandSubmit($, task, value, isBig)} />,
   ]
 }
 
 // Les boutons d'une réponse à relire, dans la vue d'ensemble : « 1. Lu » la ferme, et prend le
-// curseur, Entrée le presse ; « C. Annuler » referme la vue.
+// curseur, Entrée le presse.
 function rereadControls($: any, e: any, task: Task) {
   const { Box, Button } = $.ui.resolve(e)
   return (
     <Box key="reread:buttons" flexWrap="wrap">
       <Button key={`reread:${task.id}:read`} hotkey="1" label="1. Lu" autoFocus onPress={() => void rereadAnswer($, task.id)} />
-      <Button key="reread:cancel" hotkey="c" label="C. Annuler" onPress={() => void bandCancel($)} />
     </Box>
   )
 }
@@ -543,6 +640,10 @@ async function letterAction($: any, letter: BandLetter, site: KeySite): Promise<
 function pressedDigit(e: any, site: KeySite): number | undefined {
   if (e.ctrl || e.meta) return undefined
   if (site === 'pane' && isTaskItem(paneCurrent(BAND_PANE))) return undefined
+  // Dans le champ de la date, les chiffres s'écrivent, même le premier.
+  const current = site === 'pane' ? paneCurrent(BAND_PANE) : undefined
+  const later = current?.kind === 'band' ? laterOf(current.task) : undefined
+  if (later?.isTyping && !later.until) return undefined
   const digit = shiftedDigit(e)
   if (digit === undefined || e.shift) return digit
   if (site === 'band') return digit
@@ -864,6 +965,8 @@ function paneHelp(_pane: PaneId, item: PaneItem | undefined) {
   if (!item) return 'Échap ou Maj+C : fermer'
   if (item.kind === 'reread') return '1 ou Entrée : lu · ↑↓ : changer · Échap ou Maj+C : fermer'
   if (isTaskItem(item)) return 'Entrée envoie le commentaire · ↑↓ : changer · Échap : fermer'
+  const later = laterOf(item.task)
+  if (later) return later.until ? '1 ou Entrée : confirmer · Échap : fermer' : later.isTyping ? 'La date, puis Entrée · Échap : fermer' : `1 à ${later.days.length + 1} : le jour · Échap : fermer`
   return `${answerHelp(item.task)} · ↑↓ : changer · Échap : fermer`
 }
 

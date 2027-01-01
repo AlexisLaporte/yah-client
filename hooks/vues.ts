@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import { connectionFor, isOfSession, sessionOrg } from './connexions'
 import type { Link } from './connexions'
-import { laterDay, shortDay } from './urgency'
+import { shortDay } from './urgency'
 import { forPerson, noteAnnounced, newsLine } from './fils'
 import { S, T } from './state'
 import type { Task, TaskStatus } from './state'
@@ -83,12 +83,6 @@ function asTask(one: Header, status: TaskStatus): Task {
   }
 }
 
-// Le bouton « Lu » d'une tâche : le jour où elle se remontrera, dit en clair.
-function putOffOf(now: number, due: string | null) {
-  const until = laterDay(now, due ?? undefined)
-  return { putOffUntil: until, putOffLabel: `Lu, revient ${until === laterDay(now) ? 'demain' : `le ${shortDay(until)}`}` }
-}
-
 // Ce qui empêche la personne de répondre d'ici, dit à la place des boutons ; undefined : elle le peut.
 async function heldOf($: any, one: Header, body: { place: BandPlace } | undefined, waiting: BandGesture | undefined): Promise<string | undefined> {
   if (waiting) return `Ta réponse « ${clip(waiting.said, 80)} » n'est pas encore partie : yah ne répond pas. Elle repart seule.`
@@ -123,7 +117,7 @@ export async function screenOf($: any): Promise<{ mine: Task[]; news: Task[]; la
       const isAsked = one.kind === 'demande' && !isPutOff(one)
       return {
         ...asTask(one, isAsked ? 'to_you' : 'to_read'),
-        ...(isAsked ? putOffOf(now, one.due) : { isShared: false }),
+        ...(isAsked ? {} : { isShared: false }),
         result: body?.text ?? '(texte en cours de relève)',
         ...(body?.isPassed && isAsked ? { isPassed: true, ...(body.before ? { before: body.before } : {}) } : {}),
         ...(one.options && isAsked ? { options: optionsOf(one) } : {}),
@@ -294,7 +288,7 @@ export async function bandAct($: any, id: number, answer: string | undefined, is
   // « Lu » d'une demande rangée : elle se lit, comme une information ; un texte tapé y répond toujours.
   const isRead = header.kind === 'info' || (isPutOff(header) && (answer === undefined || answer === NO_ANSWER))
   const one: BandGesture = putOffUntil
-    ? { ...base, gesture: 'putoff', said: 'Lu', until: putOffUntil }
+    ? { ...base, gesture: 'putoff', said: 'Plus tard', until: putOffUntil }
     : isHanded
     ? { ...base, gesture: 'hand', said: HAND }
     : isRead
