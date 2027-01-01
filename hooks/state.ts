@@ -90,6 +90,9 @@ export type Task = {
   // Une question (to_you) : le texte final du tour où la session l'a posée, auquel elle renvoie
   // souvent (« dans ma réponse »). Pour l'affichage seul, dans la vue d'ensemble : jamais renvoyé à la session.
   context?: string
+  // Au bandeau, un agent lui a donné le tour : result commence par son message, before garde l'échange d'avant.
+  isPassed?: boolean
+  before?: string
   // Une demande : le tour auquel elle est rattachée (le début du tour de la personne, T.personTurnAt),
   // celui pour lequel elle a été tapée, ou qui l'a reprise de la file (turnTakes). Seule la fin de
   // ce tour-là la ferme avec sa réponse ; restée ouverte après lui, elle garde son statut.

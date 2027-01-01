@@ -101,15 +101,13 @@ function bandText(task: Task) {
 }
 
 // La phrase qui compte, seule dans le bandeau (le reste : la vue d'ensemble) : pour une question, la
-// question fermée, sa dernière phrase en « ? » ; pour une réponse, sa première phrase, la conclusion.
+// question fermée, sa dernière phrase en « ? » ; pour une réponse, ou le message qui lui donne le tour, sa première
+// phrase. Un point sans blanc derrière (« exemple.com ») ne coupe pas.
 function bandGist(task: Task, said: string) {
   const flat = plain(said).replace(/\s*\n+\s*/g, ' ')
-  if (task.status === 'to_you') {
-    const asks = flat.match(/[^.!?]*\?/g)
-    if (asks?.length) return asks[asks.length - 1]!.trim()
-  }
-  const first = flat.match(/^.*?[.!?](?=\s|$)/)?.[0] ?? flat
-  return first.trim()
+  const sentences = flat.trim().split(/(?<=[.!?])\s+/)
+  const asked = task.status === 'to_you' && !task.isPassed ? sentences.findLast(one => one.endsWith('?')) : undefined
+  return asked ?? sentences[0]!
 }
 
 // Une réponse en entier, lisible dans le terminal : le markdown retiré (plain), chaque ligne d'un
@@ -456,6 +454,9 @@ async function bandSubmit($: any, task: Task, value: string, isBig: boolean) {
   await act()
 }
 
+// La demande dont « L'échange avant » est déplié dans la vue d'ensemble.
+let openBefore: number | undefined
+
 // La hauteur des champs de réponse et de commentaire, en lignes : de quoi relire ce qu'on tape.
 const ANSWER_ROWS = 2
 
@@ -477,18 +478,21 @@ function bandControls($: any, e: any, task: Task, isBig: boolean) {
       </Box>,
     ]
   }
+  // Les réponses d'abord, sur leurs lignes ; les boutons toujours là, à part.
   return [
-    <Box key="band:buttons" flexWrap="wrap">
+    (bandChoices(task).length > 0 || isTodo(task)) && <Box key="band:answers" flexWrap="wrap">
       {bandChoices(task).map((label, at) => (
         <Button key={`band:${task.id}:${at}`} hotkey={String(at + 1)} label={`${at + 1}. ${label}`} onPress={press(at + 1)} />
       ))}
+      {isHandable(task) && <Button key="band:hand" hotkey="6" label={`6. ${HAND}`} onPress={press(6)} />}
+      {isTodo(task) && <Button key="band:done" hotkey="8" label={`8. ${DONE}`} onPress={press(8)} />}
+    </Box>,
+    <Box key="band:buttons" flexWrap="wrap">
       <Button key="band:respond" hotkey="e" label="E. Répondre" onPress={() => void bandRespond($, task.id)} />
       {!isBig && <Button key="band:big" hotkey="a" label="A. Agrandir" onPress={() => void toggleOverview($)} />}
       <Button key="band:cancel" hotkey="c" label="C. Annuler" onPress={() => void bandCancel($)} />
       {T.band.length > 1 && <Button key="band:next" hotkey="7" label="7. Suivante" onPress={press(7)} />}
       {isTodo(task) && task.putOffUntil && <Button key="band:later" hotkey="5" label={`5. ${task.putOffLabel}`} onPress={press(5)} />}
-      {isHandable(task) && <Button key="band:hand" hotkey="6" label={`6. ${HAND}`} onPress={press(6)} />}
-      {isTodo(task) && <Button key="band:done" hotkey="8" label={`8. ${DONE}`} onPress={press(8)} />}
       {!task.isShared && <Button key="band:drop" hotkey="9" label="9. Écarter" onPress={press(9)} />}
     </Box>,
     isBig && <Input key={field} autoFocus label="Réponse" rows={ANSWER_ROWS}
@@ -795,7 +799,7 @@ function contextLines($: any, e: any, task: Task) {
 // coupée à REREAD_LINES lignes, le reste étant dans la conversation, avec « 1. Lu » ; une tâche de la
 // session avec sa description, son résultat et le champ de commentaire.
 function paneDetail($: any, e: any, item: PaneItem, items: PaneItem[]) {
-  const { Box, Text, Input } = $.ui.resolve(e)
+  const { Box, Text, Input, Button } = $.ui.resolve(e)
   const { task } = item
   const where = paneWhere($, e, item, items)
   if (item.kind === 'reread') {
@@ -814,12 +818,16 @@ function paneDetail($: any, e: any, item: PaneItem, items: PaneItem[]) {
   }
   if (item.kind === 'band') {
     const { said, saidLabel } = bandText(task)
+    const isOpen = openBefore === task.id
     return (
       <Box key={`pane:detail:${item.key}`} flexDirection="column" borderStyle="round" borderColor="warning" paddingX={1}>
         {where}
-        {said ? <Text><Text bold>{saidLabel}</Text> : {plain(said)}</Text> : null}
+        {task.isPassed ? <Text bold color="warning">À toi de faire</Text> : null}
+        {said ? <Text>{task.isPassed ? null : <Text><Text bold>{saidLabel}</Text> : </Text>}{task.isPassed ? readable(said) : plain(said)}</Text> : null}
         {contextLines($, e, task)}
         {bandControls($, e, task, true)}
+        {task.before ? <Button key="band:before" plain onPress={() => { openBefore = isOpen ? undefined : task.id; $.ui.invalidate('ui.render') }}><Text dimColor>{isOpen ? '▾' : '▸'} L'échange avant</Text></Button> : null}
+        {task.before && isOpen ? <Text dimColor>{readable(task.before)}</Text> : null}
       </Box>
     )
   }

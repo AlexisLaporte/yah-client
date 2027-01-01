@@ -20,7 +20,7 @@ import { PERSON, ThreadRefused, alert, closeThread, handOverThread, putOffThread
 // au moment de la relève (upTo de la réponse : yah la refuse si un autre a écrit depuis) et la machine
 // d'où le bandeau vaut la personne : relevés à part (le bandeau n'en a que l'en-tête), gardés tant que
 // le fil ne bouge pas.
-const bodies = new Map<number, { last: number; text: string; place: BandPlace }>()
+const bodies = new Map<number, { last: number; text: string; before?: string; isPassed?: true; place: BandPlace }>()
 
 // Le numéro d'une demande tel que la personne le voit : « n° » et ses trois derniers chiffres, ceux
 // qu'elle dit à la session (« termine 852 » ; outils task, ask et send). Entier quand une autre demande
@@ -32,11 +32,21 @@ export function shortNumber(id: number, among: { id: number }[] = []): string {
   return `n° ${isShared ? id : tail(id)}`
 }
 
-// Ce que le bandeau montre d'un fil : son premier message, puis chaque message écrit après, avec son auteur.
-function bandText(thread: Thread): string {
-  const [first, ...rest] = thread.messages
+// Ce que le bandeau montre d'un fil. Quand un agent a donné le tour à la personne : ce message-là d'abord (ask, et ce
+// qui a été écrit depuis), le reste à part (before), le plus récent d'abord, sans les rangements de yah. Sinon (une
+// question simple) : son premier message, puis chaque message écrit après, avec son auteur.
+function bandText(thread: Thread): { text: string; before?: string; isPassed?: true } {
   const said = (one: Message) => one.author === PERSON ? 'toi' : one.author === null ? 'yah' : `« ${one.author} »`
-  return [first?.text ?? '', ...rest.filter(one => one.text).map(one => `— ${said(one)} (n° ${one.id}) : ${one.text}`)].join('\n\n')
+  const signed = (one: Message) => `— ${said(one)} (n° ${one.id}) : ${one.text}`
+  const at = thread.assignee === PERSON ? thread.messages.findLastIndex(one => one.kind === 'passee' && !!one.text
+    && one.author !== PERSON && (one.detail as { to?: unknown; turn?: unknown } | null)?.turn === true) : -1
+  if (at < 0) {
+    const [first, ...rest] = thread.messages
+    return { text: [first?.text ?? '', ...rest.filter(one => one.text).map(signed)].join('\n\n') }
+  }
+  const told = (one: Message) => !!one.text && one.kind !== 'rangee' && one.channel !== 'etapes'
+  const before = thread.messages.slice(0, at).filter(told).reverse().map(signed).join('\n\n')
+  return { text: [thread.messages[at]!.text!, ...thread.messages.slice(at + 1).filter(told).map(signed)].join('\n\n'), ...(before ? { before } : {}), isPassed: true }
 }
 
 // Ce que la session a écrit dans le tour juste avant de poser sa question (askedAfter) : montré sous la
@@ -115,6 +125,7 @@ export async function screenOf($: any): Promise<{ mine: Task[]; news: Task[]; la
         ...asTask(one, isAsked ? 'to_you' : 'to_read'),
         ...(isAsked ? putOffOf(now, one.due) : { isShared: false }),
         result: body?.text ?? '(texte en cours de relève)',
+        ...(body?.isPassed && isAsked ? { isPassed: true, ...(body.before ? { before: body.before } : {}) } : {}),
         ...(one.options && isAsked ? { options: optionsOf(one) } : {}),
         ...(contexts[String(one.id)] ? { context: contexts[String(one.id)] } : {}),
         ...(held ? { held } : {}),
@@ -143,7 +154,7 @@ export async function fetchBandBodies($: any) {
   if (!wanted.length) return
   const found = await yahThreads($, wanted.slice(0, 50).map(one => one.id))
   for (const one of found) {
-    bodies.set(one.id, { last: one.messages.at(-1)?.id ?? one.id, text: bandText(one), place: bandPlace(one) })
+    bodies.set(one.id, { last: one.messages.at(-1)?.id ?? one.id, ...bandText(one), place: bandPlace(one) })
   }
 }
 

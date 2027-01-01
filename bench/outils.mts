@@ -503,6 +503,30 @@ try {
       check(`à deux, ${who} : le tour est donné`, gave.includes('le tour est à'), gave)
       const shown = await inBand(id)
       check(`à deux, ${who} : au bandeau de la session, avec son texte`, String(shown?.result ?? '').includes('Rouge ou bleu ?') && !shown.held, shown ?? T.band.map((x: any) => x.id))
+      // Le message qui donne le tour en tête ; ce qui précède à part.
+      check(`à deux, ${who} : en tête, le seul message qui donne le tour`, shown?.isPassed === true && shown.result === 'Rouge ou bleu ?' && (who !== 'd\'un autre rôle' || /— « essai cto » .*: x/.test(shown.before ?? '')), shown)
+      if (who === 'd\'un autre rôle') {
+        // Dessiné : replié, sa première phrase (un point sans blanc ne coupe pas) ; agrandi, le geste en tête, l'échange replié.
+        const id = Number((await as(CTO, 'POST', '/threads', { kind: 'demande', to: { actor: ROLE }, subject: 'Choisir le fond', text: 'Détail écrit pour la session.' }, {})).body?.id)
+        await outils.sendTool($, { action: 'read', id })
+        const again = await give(id, 'Ouvre exemple.com et choisis. Est-ce clair ?')
+        await inBand(id)
+        const drawn: string[] = []
+        const regs: any[] = []
+        const reg = regMod
+        reg.register(((event: string, m: any, hook?: any) => { regs.push({ event, matcher: hook ? m : undefined, hook: hook ?? m }); return { catch: () => undefined } }) as any, {} as any)
+        const hookFor = (component: string) => regs.find(one => one.event === 'ui.render' && one.matcher?.component === component && (component !== 'Pane' || one.matcher.requestId === 'band'))!.hook
+        const resolved = $.ui.resolve
+        $.ui.resolve = () => ({ Box: 'Box', Text: 'Text', Button: 'Button', Input: 'Input' })
+        const text = (n: any): string => n == null || n === false ? '' : typeof n !== 'object' ? String(n) : Array.isArray(n) ? n.map(text).join('') : (n.props?.label ? `[${n.props.label}]` : '') + (n.children ?? []).map(text).join(n.type === 'Box' && n.props.flexDirection === 'column' ? '\n' : '')
+        const draw = async (component: string) => text(await hookFor(component)($, { surface: 'terminal', props: {} }, async () => null))
+        T.bandAt = T.band.findIndex((x: any) => x.id === id)
+        const folded = await draw('AbovePrompt'), open = await draw('Pane')
+        $.ui.resolve = resolved
+        drawn.push(folded, open)
+        check('replié : la première phrase du message qui donne le tour', again.includes('le tour est à') && folded.includes('Ouvre exemple.com et choisis.') && !folded.includes('Est-ce clair'), drawn)
+        check('agrandi : « À toi de faire » en tête, l\'échange d\'avant replié', open.includes('À toi de faire') && open.includes('Est-ce clair ?') && open.includes("▸ L'échange avant") && !open.includes('Détail écrit pour la session.'), drawn)
+      }
       check(`à deux, ${who} : dans J'attends`, T.awaited.some((x: any) => x.id === id), T.awaited.map((x: any) => x.id))
       submitted.length = 0
       const dropped = await refusal(() => vues.bandAct($, id, vues.NO_ANSWER))
