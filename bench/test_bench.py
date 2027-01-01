@@ -141,6 +141,7 @@ def test_equipes(app_database, machines, tmp_path):
         for role in roles:
             assert text(here, f"/actors/{role.replace(' ', '%20')}/card", f"# {role}\nRôle : tu tiens {role}.\n").status_code == 200
     seat(here, "serre", "serre tuyaux", boss="serre eau")
+    assert text(here, "/actors/serre%20tuyaux/card", "# serre tuyaux\nRôle : tu tiens serre tuyaux.\n").status_code == 200
     run_with_yah("equipes.mts", app_database, machines, tmp_path)
 
 

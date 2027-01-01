@@ -46,6 +46,42 @@ await run(async () => {
   const before = await told(semis), quiet = await told(plain), otherBefore = await told(other)
   check('sans seconde équipe : un superviseur, et rien d\'autre', part(before.book, 'Ton superviseur').includes('- serre cto (') && !/interviens|deux chefs|chef de/.test(before.book + before.card), before.book)
 
+  // ---------- Les règles communes, écrites par un chef dans sa fiche ----------
+  const write = async (role: string, body: string) => {
+    const path = `/actors/${encodeURIComponent(role)}/card`, now = (await send('GET', path, undefined)).body
+    const answer = await send('PUT', path, { body }, { ...chief, 'If-Match': `"${now.version}"` })
+    if (answer.status !== 200) throw new Error(`fiche de « ${role} » : ${answer.status} ${JSON.stringify(answer.body)}`)
+    await here.pull(semis)
+  }
+  const cardOf = (role: string) => `# ${role}\nRôle : tu tiens ${role}.\n`
+  await write('serre cto', cardOf('serre cto') + '\n## Pour toute l’équipe autre\nPas celle-ci.\n')
+  check('titre voisin : le texte injecté est celui d\'avant', JSON.stringify(await told(semis)) === JSON.stringify(before), (await told(semis)).card)
+  await write('serre cto', cardOf('serre cto') + '\n## Pour toute l\'équipe\n- Arroser le soir.\n### Détail\nAu pied.\n\n## Autre chose\nPour moi seul.\n')
+  const asked0 = here.seen.contexts
+  const ruled = await told(semis)
+  console.log(ruled.card)
+  check('règles du chef : sous la fiche du rôle, jusqu\'au titre suivant, avant les règles entre sessions', ruled.card.includes('\n\n## Règles de ton équipe « serre », tenues par « serre cto »\n- Arroser le soir.\n### Détail\nAu pied.\n\n## Travailler avec les autres sessions') && !ruled.card.includes('Pour moi seul') && ruled.book === before.book, ruled.card)
+  check('règles changées : les consignes sont redemandées', here.seen.contexts > asked0, [asked0, here.seen.contexts])
+  const chiefSaid = await told(own), under = await told(plain)
+  check('le chef ne se les voit pas répétées', !chiefSaid.card.includes('Règles de ton équipe'), chiefSaid.card)
+  check('chaque rôle dont il est le chef les reçoit, pas un autre', under.card.includes('Arroser le soir.') && !(await told(other)).card.includes('Arroser'), under.card)
+  const hint = await own.roles.takeRole(own.$, ''), none = await semis.roles.takeRole(semis.$, '')
+  check('l\'outil role dit au chef où les écrire, à lui seul', hint.includes('sous le titre « ## Pour toute l\'équipe »') && !none.includes('sous le titre «'), [hint, none])
+  // Deux niveaux : rien ne descend de plus haut.
+  const deep = await start('serre tuyaux')
+  check('rien ne descend de plus haut que le chef direct', !(await told(deep)).card.includes('Arroser'), (await told(deep)).card)
+  await put('serre semis', { helps: 'jardin' })
+  await write('jardin cto', cardOf('jardin cto') + '\n## Pour toute l\'équipe\nFermer le portillon.\n')
+  const both = (await told(semis)).card
+  check('seconde équipe : la section de son second chef aussi, sous le nom de cette équipe', both.indexOf('Arroser le soir.') > 0 && both.indexOf('## Règles de ton équipe « jardin », tenues par « jardin cto »\nFermer le portillon.') > both.indexOf('Arroser le soir.'), both)
+  adopt('serre')
+  check('second chef d\'un groupe non suivi : rien de lui', !(await told(semis)).card.includes('portillon') && (await told(semis)).card.includes('Arroser'), (await told(semis)).card)
+  adopt('serre', 'jardin')
+  await put('serre semis', { helps: null })
+  await write('serre cto', cardOf('serre cto') + '\n## Pour toute l\'équipe\n\n')
+  await write('jardin cto', cardOf('jardin cto'))
+  check('section vide : le texte injecté est celui d\'avant', JSON.stringify(await told(semis)) === JSON.stringify(before), (await told(semis)).card)
+
   // ---------- La couleur que la personne donne au nom du groupe ----------
   const colorOf = async () => {
     await here.pull(semis); await line()

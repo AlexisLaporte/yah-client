@@ -67,7 +67,8 @@ export type Entry = {
 // team : le nom de son équipe ; helps : celle où il intervient en plus de la sienne (helps.ts).
 export type Role = { name: string; group: string; path: string; formerNames: string[]; isManager?: boolean; isOutOfTree?: boolean; team?: string; helps?: Helps }
 // version : celle de yah ; extra : ce que la description du groupe ajoute à la fiche ; origin : sa provenance.
-export type Fiche = Role & { text: string; version: number; extra: string; origin: string }
+// teamRules : ce que ses chefs donnent à toute leur équipe (cards.ts).
+export type Fiche = Role & { text: string; version: number; extra: string; origin: string; teamRules: string }
 // La description d'un groupe lue (son format : groups.ts). managers : les clés (key) des rôles marqués « (manager) » dans l'arbre.
 export type Group = { name: string; path: string; about: string; members: string[]; parent: Map<string, string>; extra: Map<string, string>; managers: Set<string> }
 // Le chantier du groupe injecté (chantier.ts). signature : sa version et les managers ; text vide

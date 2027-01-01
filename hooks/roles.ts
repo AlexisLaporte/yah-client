@@ -1,4 +1,4 @@
-import { archivedNamed, findRole, focusGroup, isTransverse, readFiche, roleLabel, roles, rolesOf } from './cards'
+import { TEAM_SECTION, archivedNamed, findRole, focusGroup, isChief, isTransverse, readFiche, roleLabel, roles, rolesOf } from './cards'
 import { writeEntry } from './registry'
 import { G, ROLE_TOOL, S } from './state'
 import type { Fiche, Role } from './state'
@@ -34,7 +34,7 @@ export function ficheText() {
   const fiche = S.fiche!
   return `# Fiche de ton rôle « ${fiche.name} »\n` +
     `(${fiche.origin} ; elle vit dans yah, pas dans un fichier : tu la changes par l'outil ${ROLE_TOOL}, edit ou write « ${fiche.name} » ; ` +
-    `« ${fiche.name} » est l'identifiant par lequel les autres sessions t'écrivent ; garde ce rôle, même après un résumé de contexte)${formerText(fiche)}${S.leftGroup ? `\n${reuseNothing(S.leftGroup)}` : ''}\n\n${fiche.text}${extraText(fiche.group, fiche.extra)}${G.team}`
+    `« ${fiche.name} » est l'identifiant par lequel les autres sessions t'écrivent ; garde ce rôle, même après un résumé de contexte)${formerText(fiche)}${S.leftGroup ? `\n${reuseNothing(S.leftGroup)}` : ''}\n\n${fiche.text}${extraText(fiche.group, fiche.extra)}${fiche.teamRules}${G.team}`
 }
 
 // D'un groupe à l'autre, la conversation garde ce qu'elle a lu dans l'ancien. La personne le sait : avant de
@@ -82,7 +82,7 @@ export async function refreshFiche($: any) {
   await followRoleName($)
   const next = await readFiche($, S.role)
   const isChanged = next?.path !== S.fiche?.path || next?.version !== S.fiche?.version ||
-    next?.extra !== S.fiche?.extra || next?.group !== S.fiche?.group || next?.origin !== S.fiche?.origin ||
+    next?.extra !== S.fiche?.extra || next?.teamRules !== S.fiche?.teamRules || next?.group !== S.fiche?.group || next?.origin !== S.fiche?.origin ||
     String(next?.formerNames) !== String(S.fiche?.formerNames)
   S.fiche = next
   nameAfterRename()
@@ -247,7 +247,13 @@ export async function rolesText($: any) {
 // Le rôle en place, tel que /role le montre quand la session en a un.
 export function currentRoleText() {
   return `Rôle en place : ${roleLabel(S.fiche!)}\nFiche : ${S.fiche!.path}, ${S.fiche!.origin}\n` +
-    `Changer : /role <nom>, ou /role ▸ changer de rôle.\n\n${S.fiche!.text}`
+    `Changer : /role <nom>, ou /role ▸ changer de rôle.\n\n${S.fiche!.text}${S.fiche!.teamRules}`
+}
+
+// Au chef : où écrire les règles communes à son équipe.
+async function chiefHint($: any): Promise<string> {
+  return S.fiche && (await isChief($, S.fiche.name))
+    ? `\nLes règles communes à ton équipe s'écrivent dans ta fiche, sous le titre « ## ${TEAM_SECTION} » : chaque rôle dont tu es le chef les reçoit sous la sienne.` : ''
 }
 
 // La session prend un rôle elle-même. Le premier se prend sans question ; en
@@ -257,7 +263,7 @@ export async function takeRole($: any, asked: string): Promise<string> {
   if (name) await attach($, name)
   const all = await roles($)
   if (!name) {
-    return `${S.fiche ? `Rôle en place : ${roleLabel(S.fiche)}.` : 'Pas de rôle.'}\n\n${await rolesText($)}`
+    return `${S.fiche ? `Rôle en place : ${roleLabel(S.fiche)}.` : 'Pas de rôle.'}${await chiefHint($)}\n\n${await rolesText($)}`
   }
   const role = await findRole($, name)
   if (!role && (await archivedNamed($, name))) throw new Error(`Le rôle « ${name} » est archivé : le désarchiver d'abord (paramètre « unarchive »).`)

@@ -87,7 +87,45 @@ export async function readFiche($: any, name: string | undefined, via: Link = se
   // Le brief du groupe peut encore nommer sa section d'un ancien nom du rôle.
   const sections = (await groupOfRole($, role.name, via))?.extra
   const extra = [role.name, ...role.formerNames].map(one => sections?.get(key(one))).find(Boolean) ?? ''
-  return { ...role, text: doc.body, version: doc.version, extra, origin: originOf(doc) }
+  return { ...role, text: doc.body, version: doc.version, extra, origin: originOf(doc), teamRules: await teamRulesOf($, role, via) }
+}
+
+// ---------- Les règles communes d'une équipe ----------
+// Un chef les écrit dans sa fiche, sous ce titre ; chaque rôle dont il est le chef les reçoit sous la sienne.
+export const TEAM_SECTION = 'Pour toute l\'équipe'
+
+// Le texte de la section, jusqu'au prochain titre « ## » ou la fin ; '' si elle manque.
+export function teamSection(card: string): string {
+  const lines = card.split('\n')
+  const start = lines.findIndex(line => line.trimEnd().replace('’', '\'') === `## ${TEAM_SECTION}`)
+  if (start < 0) return ''
+  const end = lines.findIndex((line, at) => at > start && /^##\s/.test(line))
+  return lines.slice(start + 1, end < 0 ? undefined : end).join('\n').trim()
+}
+
+// Son chef direct, et celui de la seconde équipe où il intervient ; rien ne descend de plus haut. Un chef
+// archivé, ou dont cette machine ne lit pas la fiche (groupe non adopté) : rien.
+async function teamRulesOf($: any, role: Role, via: Link): Promise<string> {
+  const rename = await renamer($, via)
+  const row = (await actorRows($, via)).find(one => key(one.name) === key(role.name))
+  const chiefs = [
+    ...(row?.manager && row.team ? [{ lead: row.manager, team: row.team }] : []),
+    ...(role.helps ? [{ lead: role.helps.lead, team: role.helps.team }] : []),
+  ]
+  const parts: string[] = []
+  for (const { lead, team } of chiefs) {
+    const chief = await findRole($, rename(lead), via)
+    if (!chief || key(chief.name) === key(role.name)) continue
+    const text = teamSection((await roleDoc($, chief, via))?.body ?? '')
+    if (text) parts.push(`\n\n## Règles de ton équipe « ${team} », tenues par « ${chief.name} »\n${text}`)
+  }
+  return parts.join('')
+}
+
+// Ce rôle est-il chef d'une équipe, la sienne ou celle où d'autres interviennent ?
+export async function isChief($: any, name: string, via: Link = sessionConnection()): Promise<boolean> {
+  const me = key(name)
+  return (await actorRows($, via)).some(one => one.status === 'active' && ((one.manager !== null && key(one.manager) === me) || (!!one.helps && key(one.helps.lead) === me)))
 }
 
 // ---------- Rôles archivés ----------
