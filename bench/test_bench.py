@@ -145,25 +145,23 @@ def test_equipes(app_database, machines, tmp_path):
     run_with_yah("equipes.mts", app_database, machines, tmp_path)
 
 
-@pytest.mark.skipif(importlib.util.find_spec("yah.openings") is None, reason="ce yah n'ouvre rien à la demande")
-def test_ouvrir_reel(app_database, machines, tmp_path):
+@contextmanager
+def asking(app_database, tmp_path, asks):
+    """Pose à yah, à la place d'une page ou d'un chef, la demande que le banc écrit dans « a-demander »."""
     from fastapi import HTTPException
     from psycopg.rows import dict_row
-    from yah import openings
 
-    here, _ = machines.values()
-    seat(here, "essai", *ROLES)
     done = threading.Event()
 
     def answer():
-        asked, said = tmp_path / "maison" / "a-ouvrir", tmp_path / "maison" / "reponse"
+        asked, said = tmp_path / "maison" / "a-demander", tmp_path / "maison" / "reponse"
         while not done.wait(0.02):
             if not asked.exists() or not (role := asked.read_text()):
                 continue
             asked.unlink()
             with psycopg.connect(app_database, row_factory=dict_row) as conn:
                 try:
-                    openings.ask(conn, role, "camille")
+                    asks(conn, role)
                     told = "ok"
                 except HTTPException as refused:
                     told = refused.detail
@@ -173,10 +171,36 @@ def test_ouvrir_reel(app_database, machines, tmp_path):
     thread = threading.Thread(target=answer, daemon=True)
     thread.start()
     try:
-        run_with_yah("ouvrir-reel.mts", app_database, machines, tmp_path)
+        yield
     finally:
         done.set()
         thread.join()
+
+
+@pytest.mark.skipif(importlib.util.find_spec("yah.openings") is None, reason="ce yah n'ouvre rien à la demande")
+def test_ouvrir_reel(app_database, machines, tmp_path):
+    from yah import openings
+
+    here, _ = machines.values()
+    seat(here, "essai", *ROLES)
+    with asking(app_database, tmp_path, lambda conn, role: openings.ask(conn, role, "camille")):
+        run_with_yah("ouvrir-reel.mts", app_database, machines, tmp_path)
+
+
+def test_fermer(tmp_path):
+    run("fermer.mts", tmp_path)
+
+
+@pytest.mark.skipif(importlib.util.find_spec("yah.closings") is None, reason="ce yah ne ferme rien à la demande")
+def test_fermer_reel(app_database, machines, tmp_path):
+    from yah import closings
+    from yah.moves import Speaker
+
+    here, _ = machines.values()
+    seat(here, "essai", *ROLES)
+    chief = Speaker(key="chief alpha", channel="session", machine=here.name, session=None)
+    with asking(app_database, tmp_path, lambda conn, role: closings.ask(conn, chief, role)):
+        run_with_yah("fermer-reel.mts", app_database, machines, tmp_path)
 
 
 def run_with_yah(name, app_database, machines, tmp_path):

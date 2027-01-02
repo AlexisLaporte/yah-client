@@ -546,6 +546,7 @@ async function exchange($: any, { via, snapshot, isPull }: Due, held: Held, now:
     [!!snapshot, () => publish($, via, snapshot!, held, now)],
     [isPull, () => pullSessions($, held, now, via)],
     [isPull, () => pullOpenings($, via, held)],
+    [isPull, () => pullClosings($, via, held, now)],
     [isPull, () => sweepQueue($, now, via)],
     [isPull, () => pullDelivery($, held, now, via)],
     [isPull, () => pullThreads($, held, now, via)],
@@ -772,6 +773,62 @@ export async function takeOpening($: any, one: AskedOpening, via: Link): Promise
 export async function refuseOpening($: any, one: AskedOpening, code: string, via: Link) {
   const reply = await call($, 'POST', `/machines/${configOf(via)!.machine}/openings/${one.id}/refuse`, { body: { code } }, via)
   if (reply.status !== 204) throw new Error(`refus de l'ouverture n° ${one.id} non reçu (${reply.status}) : ${detailOf(reply)}`)
+}
+
+// ---------- Fermetures demandées ----------
+// Le chef d'une équipe demande que la session d'un rôle au repos se ferme. La session du bail relève ces demandes ; celle
+// qui est visée prend la sienne et se ferme elle-même (fermeture.ts). Une session qui n'est plus ouverte ici ne peut pas
+// répondre : celle du bail le dit pour elle. Une session ouverte mais muette ne reçoit rien, et la demande expire chez yah.
+
+// at : quand elle a été demandée, à l'heure de yah.
+export type AskedClosing = { id: number; role: string; sid: string; at: number }
+// Pourquoi rien ne s'est fermé, dans les mots de yah (POST …/refuse) ; le détail reste au journal du poste.
+export type ClosingCode = 'working' | 'asking' | 'typing' | 'gone' | 'failed'
+
+function closingsPath(via: Link) {
+  return `${stateDir(via)}/fermetures-demandees.json`
+}
+
+async function pullClosings($: any, via: Connection, held: Held, now: number) {
+  const reply = await call($, 'GET', `/machines/${configOf(via)!.machine}/closings`, { held }, via)
+  // 404 : un yah d'avant cette route, rien à fermer.
+  const list = reply.status === 404 ? [] : reply.body?.closings
+  const isSane = Array.isArray(list) && list.every((one: any) => Number.isSafeInteger(one?.id) && typeof one.role === 'string' && SHORT.test(one.role)
+    && typeof one.sid === 'string' && SID.test(one.sid) && Number.isSafeInteger(one.at))
+  if (![200, 404].includes(reply.status) || !isSane) throw new Error(`GET /closings : réponse inattendue (${reply.status}) : ${detailOf(reply)}`)
+  const asked: AskedClosing[] = list.map(({ id, role, sid, at }: AskedClosing) => ({ id, role, sid, at }))
+  if (asked.length || (await askedClosings($, via)).length) await writeClosings($, asked, via)
+  for (const one of asked) {
+    const entry = await readEntry($, one.sid)
+    if ((entry && !entry.closedAt) || !(await takeClosing($, one, via))) continue
+    await logLine($, `fermeture demandée de « ${one.role} » refusée (gone)`)
+    await refuseClosing($, one, 'gone', via)
+  }
+}
+
+async function writeClosings($: any, closings: AskedClosing[], via: Link) {
+  await writeAtomic($, closingsPath(via), JSON.stringify({ source: source(via), closings }))
+}
+
+export async function askedClosings($: any, via: Link): Promise<AskedClosing[]> {
+  if (!configOf(via) || !(await $.fs.exists(closingsPath(via)))) return []
+  const cache = await readJson($, closingsPath(via))
+  return cache?.source === source(via) && Array.isArray(cache.closings) ? cache.closings : []
+}
+
+// Avant de fermer : vrai, elle est à cette session, une seule fois ; faux, trop tard, déjà prise, ou du travail est
+// arrivé au rôle. Sans réponse de yah, l'erreur remonte : rien ne se ferme.
+export async function takeClosing($: any, one: AskedClosing, via: Link): Promise<boolean> {
+  const reply = await call($, 'POST', `/machines/${configOf(via)!.machine}/closings/${one.id}/take`, undefined, via)
+  if (reply.status !== 200 && reply.status !== 410) throw new Error(`fermeture n° ${one.id} non prise (${reply.status}) : ${detailOf(reply)}`)
+  await writeClosings($, (await askedClosings($, via)).filter(other => other.id !== one.id), via)
+  return reply.status === 200
+}
+
+// Prise, et rien ne s'est fermé : dit une fois, par un code.
+export async function refuseClosing($: any, one: AskedClosing, code: ClosingCode, via: Link) {
+  const reply = await call($, 'POST', `/machines/${configOf(via)!.machine}/closings/${one.id}/refuse`, { body: { code } }, via)
+  if (reply.status !== 204) throw new Error(`refus de la fermeture n° ${one.id} non reçu (${reply.status}) : ${detailOf(reply)}`)
 }
 
 // Les départs que yah a constatés, toutes machines confondues (departs.ts), crus dans leur forme seulement ;

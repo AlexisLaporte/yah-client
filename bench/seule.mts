@@ -20,7 +20,7 @@ const at = poste(process.env.BENCH_HOME! + '/ici', 'ici', (method, path, body, h
 const files = () => (fs.readdirSync(at.base, { recursive: true }) as string[]).filter(one => fs.statSync(`${at.base}/${one}`).isFile())
   .map(one => one.replace(/[0-9a-f-]{36}/g, sid => names.get(sid) ?? 'neuve')).sort()
 const isSame = (label: string, got: unknown, wanted: unknown) => check(label, JSON.stringify(got) === JSON.stringify(wanted), got)
-const PULLED = ['GET /sessions?since', 'GET /machines/ici/openings', 'GET /delivery', 'GET /threads?since&limit=100', 'GET /texts?since&limit=100', 'GET /actors?since', 'GET /projects?since', 'GET /reservations']
+const PULLED = ['GET /sessions?since', 'GET /machines/ici/openings', 'GET /machines/ici/closings', 'GET /delivery', 'GET /threads?since&limit=100', 'GET /texts?since&limit=100', 'GET /actors?since', 'GET /projects?since', 'GET /reservations']
 
 await run(async () => {
   addRole('chief alpha', null); addRole('essai dev', 'chief alpha'); addRole('essai doc', 'chief alpha')

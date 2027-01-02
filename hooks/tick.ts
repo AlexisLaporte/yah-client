@@ -4,6 +4,7 @@ import { refreshDirectory } from './directory'
 import { adoptSession, nameAfterRole, renameWhenFree, retryForkRole, syncGroup } from './identity'
 import { chime } from './chime'
 import { checkAwaits } from './awaits'
+import { closeIfAsked } from './fermeture'
 import { closeEntry, followState, wakeMarkPath, writeEntry } from './registry'
 import { refreshLink } from './link'
 import { copiesBeat } from './copies'
@@ -113,6 +114,8 @@ async function tickSteps($: any) {
   await deliverLine($).catch((err: any) => tellOnce($, `yah, ligne des fils : ${err?.message ?? err}`))
   await step($, 'sleepIfWokenIdle')
   await sleepIfWokenIdle($, now)
+  await step($, 'closeIfAsked')
+  await closeIfAsked($)
   await step($, 'wakeForThreads')
   await wakeForThreads($, now)
   // yah : le travail réseau part à côté, sans retenir le battement.

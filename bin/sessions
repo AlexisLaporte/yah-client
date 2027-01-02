@@ -7,6 +7,9 @@ Lit le registre du mod « yah » (~/.local/state/claude-pool/sessions/).
                         sid, role, nom, groupe, dossier, pid, etat, attente, depuis, tmux
   sessions stop QUI     arrête proprement une session au repos ; QUI : son rôle,
                         ou le début de son identifiant (8 caractères suffisent)
+  sessions stop-exact   arrête cette session et aucune autre, pour le mod ; lit sur
+                        l'entrée {"sid", "processFile"} : son identifiant entier, et
+                        le fichier où Claude Code tient son état
 
 etat : « travaille » (un tour en cours), « attend » (la personne : une question
 posée en plein tour, ou la réponse d'un tour fini qu'elle n'a pas relancée),
@@ -18,9 +21,16 @@ stop refuse une session qui travaille ou pose une question : rien ne s'y perd
 (ce qui lui arrive l'attend dans yah). Il ferme sa place par l'adaptateur de terminal du mod
 (SESSION_TERMINAL, sinon terminals/default), attend la fin de son processus,
 et la note fermée au registre. Sa conversation reste à rouvrir.
+
+stop-exact n'arrête qu'une session au repos d'après le registre et d'après Claude Code,
+relus juste avant ; son code dit pourquoi il n'a rien arrêté : 3, elle travaille ;
+4, elle attend la personne ; 5, ce n'est plus cette session ; 1, le reste, état
+illisible compris. Ni arrêt forcé, ni second essai.
 """
 import json
 import os
+import re
+import signal
 import subprocess
 import sys
 import time
@@ -33,6 +43,8 @@ BASE = os.path.expanduser("~/.local/state/claude-pool")
 STALE_MS = 30000
 ASK_MS = 8000
 EXIT_S = 15
+SID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+WORKING, ASKING, GONE = 3, 4, 5
 
 
 def now_ms():
@@ -116,6 +128,13 @@ def stop(who):
         sys.exit(f"« {who} » travaille : rien n'est arrêté")
     if attente == "question":
         sys.exit(f"« {who} » pose une question à la personne : rien n'est arrêté")
+    shut(entry, who)
+    print(f"« {who} » arrêtée ; sa conversation reste à rouvrir (claude --resume {sid}).")
+
+
+def shut(entry, who):
+    """Ferme sa place, attend la fin de son processus, et la note fermée."""
+    sid = entry["sid"]
     term = (entry.get("term") or {}).get("place")
     if term:
         adapter = os.environ.get("SESSION_TERMINAL", os.path.join(HERE, "..", "terminals", "default"))
@@ -133,7 +152,64 @@ def stop(who):
     if pid and running(pid):
         sys.exit(f"« {who} » : sa place est fermée, mais son processus {pid} tourne encore")
     mark_closed(sid)
-    print(f"« {who} » arrêtée ; sa conversation reste à rouvrir (claude --resume {sid}).")
+
+
+def refuse(code, text):
+    print(text, file=sys.stderr)
+    sys.exit(code)
+
+
+def stop_exact(request):
+    sid, process_file = request.get("sid"), request.get("processFile")
+    if not isinstance(sid, str) or not SID.fullmatch(sid) or not isinstance(process_file, str):
+        sys.exit("stop-exact : demande mal formée")
+    entry = next((one for one in alive_entries() if one["sid"] == sid), None)
+    if entry is None:
+        refuse(GONE, "cette session n'est plus ouverte ici")
+    if not (entry.get("term") or {}).get("place"):
+        sys.exit("elle ne tourne dans aucun terminal connu")
+    # Celle qui le demande se ferme elle-même : ce programme doit finir après elle.
+    if os.getpgrp() != os.getpid():
+        os.setsid()
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    check_alone(entry["term"]["place"])
+    check_idle(entry, process_file)
+    shut(entry, sid)
+
+
+def check_alone(place):
+    """L'adaptateur ferme toute la fenêtre tmux : rien d'autre ne doit y tourner."""
+    if "socket" not in place:
+        return
+    out = subprocess.run(["tmux", "-S", place["socket"], "list-panes", "-t", place["window"], "-F", "#{pane_id}"], capture_output=True, text=True, timeout=10)
+    if out.returncode != 0 or out.stdout.split() != [place["pane"]]:
+        sys.exit("sa fenêtre tmux n'est pas à elle seule")
+
+
+def check_idle(entry, process_file):
+    """Au repos selon le registre et selon Claude Code ; un état inconnu ou illisible arrête tout."""
+    etat, attente = state(entry, now_ms())
+    if etat == "travaille" or entry.get("awaits"):
+        refuse(WORKING, "elle travaille")
+    if attente or entry.get("waiting"):
+        refuse(ASKING, "elle attend la personne")
+    try:
+        with open(process_file) as file:
+            live = json.load(file)
+        owner = os.stat(f"/proc/{entry['pid']}").st_uid
+    except (OSError, ValueError, KeyError) as error:
+        sys.exit(f"son état est illisible : {error}")
+    if live.get("sessionId") != entry["sid"] or live.get("pid") != entry["pid"]:
+        refuse(GONE, "son processus porte une autre session")
+    if owner != os.getuid():
+        sys.exit("son processus est celui d'un autre utilisateur")
+    status = live.get("status")
+    if status in ("busy", "shell"):
+        refuse(WORKING, "elle travaille")
+    if status == "waiting":
+        refuse(ASKING, "elle attend la personne")
+    if status != "idle":
+        sys.exit(f"son état est inconnu ({status})")
 
 
 def mark_closed(sid):
@@ -157,8 +233,10 @@ def main():
         print(json.dumps([described(one, now) for one in alive_entries()], ensure_ascii=False))
     elif command == "stop" and len(sys.argv) == 3:
         stop(sys.argv[2])
+    elif command == "stop-exact" and len(sys.argv) == 2:
+        stop_exact(json.load(sys.stdin))
     else:
-        sys.exit(f"usage : {sys.argv[0]} list | stop <rôle ou identifiant>")
+        sys.exit(f"usage : {sys.argv[0]} list | stop <rôle ou identifiant> | stop-exact")
 
 
 if __name__ == "__main__":

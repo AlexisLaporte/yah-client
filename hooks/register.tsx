@@ -22,6 +22,7 @@ import { chooseRole, currentRoleText, ficheText, refreshFiche, rolesText } from 
 import { G, S, T, type Task } from './state'
 import { signWatched, statusRow, showStatus } from './status'
 import { isClosedStep, progressText, stepMark } from './steps'
+import { drafts } from './drafts'
 import { commentTask, currentTask, personSays, rereadDone, signalWaiting, turnEnds, turnTakes } from './tasks'
 import { tick } from './tick'
 import { checkMemory, memoryDir, memoryReport, type MemoryReport } from './memory'
@@ -177,7 +178,6 @@ let answerRound = 0
 // Ce que tient chaque champ de la vue, par sa clé, suivi à chaque frappe (onInput) : un chiffre seul
 // n'y presse un bouton que si le champ de la question choisie est vide (isDraftEmpty). Les champs
 // reviennent vides, sous de nouvelles clés, à chaque ouverture de la vue (openPane).
-const drafts = new Map<string, string>()
 
 function answerKey(id: number) {
   return `band:answer:${id}:${answerRound}`

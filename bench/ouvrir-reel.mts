@@ -1,5 +1,5 @@
 // Banc d'une ouverture demandée, contre un vrai yah : il la donne, la prend une fois, reçoit le code, et admet une
-// session arrêtée au démarrage. Lancé par test_bench.py, qui demande à la place de la page : il lit « a-ouvrir ».
+// session arrêtée au démarrage. Lancé par test_bench.py, qui demande à la place de la page : il lit « a-demander ».
 import fs from 'node:fs'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -15,7 +15,7 @@ const at = poste(HOME, env.MACHINE_HERE!, async (method, path, body, headers) =>
   return { status: answer.status, body: text ? JSON.parse(text) : undefined }
 })
 async function ask(role: string): Promise<string> {
-  fs.writeFileSync(`${HOME}/a-ouvrir`, role)
+  fs.writeFileSync(`${HOME}/a-demander`, role)
   for (let i = 0; i < 200 && !fs.existsSync(`${HOME}/reponse`); i++) await new Promise(r => setTimeout(r, 25))
   const said = fs.readFileSync(`${HOME}/reponse`, 'utf8')
   fs.rmSync(`${HOME}/reponse`)
