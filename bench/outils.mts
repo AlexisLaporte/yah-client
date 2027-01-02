@@ -651,7 +651,7 @@ try {
       await press('5')
       const days = await draw()
       console.log(days)
-      check('plus tard : les jours, rien de rangé', days.includes('[1. Le 5 janvier, jour prévu][2. Demain]') && days.includes('Autre jour]') && days.includes('[C. Annuler]') && !days.includes("C'est fait") && !(await thread(id)).reminders?.length, days)
+      check('plus tard : les jours, rien de rangé', days.includes('[1. Le 5 janvier, jour prévu][2. Demain]') && days.includes('Autre jour]') && days.includes('Plus tard : quel jour ?') && days.includes('[C. Retour]') && !days.includes("C'est fait") && !(await thread(id)).reminders?.length, days)
       await press('8')
       check('plus tard : un chiffre sans bouton ne fait rien', (await thread(id)).status === 'ouverte', await thread(id))
       await press('2')

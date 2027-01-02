@@ -518,13 +518,15 @@ async function submitDay($: any, id: number, value: string) {
 
 const dayKey = (id: number) => `band:day:${id}:${answerRound}`
 
-// Les boutons du choix du jour, à la place des réponses ; « C. Annuler » le referme, rien n'est parti.
+// Les boutons du choix du jour, à la place des réponses, sous leur titre ; « C. Retour » les referme, rien n'est parti.
 function dayControls($: any, e: any, task: Task, later: NonNullable<typeof putting>, isBig: boolean) {
   const { Box, Button, Input, Text } = $.ui.resolve(e)
   const press = (digit: number) => () => void digitAction($, task, digit, isBig)?.()
-  const cancel = <Box key="band:buttons" flexWrap="wrap"><Button key="band:cancel" hotkey="c" label="C. Annuler" onPress={() => void bandCancel($)} /></Box>
+  const cancel = <Box key="band:buttons" flexWrap="wrap"><Button key="band:cancel" hotkey="c" label="C. Retour" onPress={() => void bandCancel($)} /></Box>
+  const title = <Text key="band:day:title" dimColor>Plus tard : quel jour ?</Text>
   if (later.until) {
     return [
+      title,
       <Text key="band:day:read">Elle reviendra {longDay(later.until)}.</Text>,
       <Box key="band:answers" flexWrap="wrap"><Button key="band:day:ok" hotkey="1" label="1. Confirmer" autoFocus={isBig || undefined} onPress={press(1)} /></Box>,
       cancel,
@@ -532,6 +534,7 @@ function dayControls($: any, e: any, task: Task, later: NonNullable<typeof putti
   }
   if (later.isTyping) {
     return [
+      title,
       later.isRefused && <Text key="band:day:refused" color="warning">Date illisible ou passée : rien n'est parti.</Text>,
       isBig
         ? <Input key={dayKey(task.id)} autoFocus label="Jour" placeholder="12/01 ou 12 janvier, puis Entrée" onSubmit={(value: string) => void submitDay($, task.id, value)} />
@@ -540,6 +543,7 @@ function dayControls($: any, e: any, task: Task, later: NonNullable<typeof putti
     ]
   }
   return [
+    title,
     <Box key="band:answers" flexWrap="wrap">
       {later.days.map((day, at) => (
         <Button key={`band:day:${at}`} hotkey={String(at + 1)} label={`${at + 1}. ${day.label}`} autoFocus={(isBig && at === 0) || undefined} onPress={press(at + 1)} />
