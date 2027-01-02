@@ -307,7 +307,7 @@ export async function bandAct($: any, id: number, answer: string | undefined, is
           : { ...base, gesture: 'close', said: answer, status: 'faite', result: answer, version: header.version }
   const sent = await trySend($, one)
   if (sent === 'sent') return
-  const why = sent === 'unknown' ? `Ce serveur yah ne sait pas encore ${putOffUntil ? 'ranger' : 'rendre'} une tâche` : 'yah ne répond pas'
+  const why = sent === 'unknown' ? `Ce serveur yah ne sait pas encore ${putOffUntil ? 'ranger une demande' : 'rendre une tâche'}` : 'yah ne répond pas'
   $.ui.toast(`${why} : ta réponse au ${shortNumber(id)} est gardée ici et repart seule ; le bandeau la montre en attente.`)
 }
 

@@ -696,6 +696,31 @@ try {
         $.ui.focus = focused ?? (async () => ({}))
         await outils.taskTool($, { action: 'update', id: other, status: 'dropped', result: 'essai fini' }).catch(() => undefined)
       }
+      // Une question à trois réponses se range aussi : le 5 n'en presse aucune, et elle revient comme question.
+      {
+        const asked = num(await outils.askTool($, { action: 'ask', subject: 'Le bois du banc', text: 'Lequel ?', options: ['Chêne', 'Pin', 'Frêne'], priority: 'P3', about: 'essai-question-rangee' }))
+        await inBand(asked)
+        T.bandAt = T.band.findIndex((x: any) => x.id === asked)
+        const shown = await draw()
+        check('question : ses réponses, Répondre, Plus tard, Écarter', /\[3\. Frêne\]\[E\. Répondre\]\[5\. Plus tard\]\[9\. Écarter\]/.test(shown) && !shown.includes("C'est fait"), shown)
+        await press('5')
+        const open = await draw()
+        check('question, plus tard : les jours à la place des réponses, rien de rangé', open.includes('[1. Demain]') && open.includes('Autre jour]') && !open.includes('Chêne]') && !(await thread(asked)).reminders?.length, open)
+        await press('C')
+        check('question, plus tard : « Retour » rend les réponses', (await draw()).includes('[1. Chêne]'), await draw())
+        submitted.length = 0
+        await press('5'); await press('1'); await pull()
+        let seen = await thread(asked)
+        check('question : rangée au jour dit, ouverte, sans réponse ni tour pour la session', seen.status === 'ouverte' && seen.assignee === 'personne' && JSON.stringify(seen.reminders) === JSON.stringify([jours.dayChoices(Date.now())[0]!.until]) && !(await inBand(asked)) && !submitted.length && !(await lineAbout(asked)), { seen, submitted, band: T.band })
+        const back = await as(ROLE, 'POST', `/threads/${asked}/put-off`, { until: null, upTo: seen.last.id }, { channel: 'bandeau' })
+        await pull()
+        const again = await inBand(asked)
+        check('question : revenue, elle se décide avec les mêmes réponses', back.status === 200 && again?.status === 'to_you' && JSON.stringify(again.options) === '["Chêne","Pin","Frêne"]', { back, again })
+        await vues.bandAct($, asked, 'Pin')
+        await sleep(300)
+        seen = await thread(asked)
+        check('question : revenue, sa réponse la clôt', seen.status === 'faite', seen)
+      }
       $.ui.resolve = resolved
       $.ui.panes = panes
       await outils.taskTool($, { action: 'update', id, status: 'dropped', result: 'essai fini' }).catch(() => undefined)
