@@ -12,7 +12,7 @@ import { groupOf, loadIdentity } from './identity'
 import { LINE_HEAD, isLineTurn } from './fils'
 import { WAKE, defaultMaxOpen, threshold } from './wake'
 import { hasTools, refreshTools, startTools, toolCall } from './outils'
-import { DONE, HAND, NO_ANSWER, bandAct, commentThread, noteCompacted, noteStart, isConfided, noteTurnEnd, shortNumber, submitWithNews, takeQuietNews, takeReminder } from './vues'
+import { DONE, HAND, MOOT, NO_ANSWER, bandAct, commentThread, noteCompacted, noteStart, isConfided, noteTurnEnd, shortNumber, submitWithNews, takeQuietNews, takeReminder } from './vues'
 import { goPrompt } from './go'
 import { H, HISTORY_COMMAND, closeHistory, historyLines, moveHistory, openHistory, searchHistory, toggleExchange } from './historique'
 import { LOCAL } from './local'
@@ -353,14 +353,14 @@ async function bandCancel($: any) {
 
 // Répondre, écarter ou « Lu » : la réponse part à la session. La vue passe à la suivante,
 // et se ferme une fois plus rien en attente ni à relire.
-async function bandAnswer($: any, id: number, answer: string | undefined, isDone = false, isHanded = false, putOffUntil?: string) {
+async function bandAnswer($: any, id: number, answer: string | undefined, isDone = false, isHanded = false, putOffUntil?: string, isMoot = false) {
   const held = T.band.find(one => one.id === id)?.held
   if (held) {
     $.ui.toast(held)
     return
   }
   try {
-    await bandAct($, id, answer, isDone, isHanded, putOffUntil)
+    await bandAct($, id, answer, isDone, isHanded, putOffUntil, isMoot)
   } catch (err: any) {
     $.ui.toast(err?.message ?? String(err))
     return
@@ -422,9 +422,9 @@ function isHandable(task: Task) {
   return isTodo(task) && !!task.isHandable
 }
 
-// Les chiffres des boutons de réponse, pour l'aide : « 1, 2 ou 9 » (5 : « Plus tard », le choix du jour ; 6 : la rendre à l'agent ; 8 : c'est fait, d'une tâche ; 9 : écarter, sauf à deux).
+// Les chiffres des boutons de réponse, pour l'aide : « 1, 2 ou 9 » (5 : « Plus tard », le choix du jour ; 6 : la rendre à l'agent ; 8 : c'est fait, 4 : plus la peine, d'une tâche ; 9 : écarter, sauf une tâche).
 function answerDigits(task: Task) {
-  const digits = [...bandChoices(task).map((_, at) => String(at + 1)), ...(isTodo(task) ? ['8'] : []), ...(isHandable(task) ? ['6'] : []), ...(isTodo(task) ? ['5'] : []), ...(task.isShared ? [] : ['9'])]
+  const digits = [...bandChoices(task).map((_, at) => String(at + 1)), ...(isTodo(task) ? ['8', '4'] : []), ...(isHandable(task) ? ['6'] : []), ...(isTodo(task) ? ['5'] : []), ...(isTodo(task) ? [] : ['9'])]
   return digits.length > 1 ? `${digits.slice(0, -1).join(', ')} ou ${digits.at(-1)}` : digits[0]!
 }
 
@@ -435,8 +435,8 @@ function answerHelp(task: Task) {
 
 // Ce que fait le bouton de ce chiffre sur une question ou une information (sa touche : Maj+chiffre ;
 // le chiffre seul dans le bandeau qui a le clavier, ou dans la vue, son champ vide ; ou le chiffre
-// tapé dans son champ puis Entrée) : 1, 2, 3 les réponses, 7 la suivante, 8 « c'est fait » d'une tâche,
-// 9 écarter ; undefined si aucun bouton ne le porte. Les mêmes dans le bandeau et dans la vue
+// tapé dans son champ puis Entrée) : 1, 2, 3 les réponses, 7 la suivante, 8 « c'est fait » et 4 « plus la
+// peine » d'une tâche, 9 écarter ; undefined si aucun bouton ne le porte. Les mêmes dans le bandeau et dans la vue
 // d'ensemble (isBig). Répondre, agrandir et annuler ont des lettres (letterAction).
 function digitAction($: any, task: Task, digit: number, isBig: boolean): (() => Promise<unknown>) | undefined {
   // Le choix du jour ouvert : les chiffres sont ses boutons, et aucun autre geste n'est montré.
@@ -454,13 +454,13 @@ function digitAction($: any, task: Task, digit: number, isBig: boolean): (() => 
     return async () => (isBig ? paneSelect($, BAND_PANE, { key: `band:${following.id}`, task: following, kind: 'band' }) : bandNext($))
   }
   if (task.held) return undefined
-  // Toujours là : la personne peut ne pas répondre ; la session l'apprend et ne repose pas la question.
-  // À deux, écarter abandonnerait le travail de la session. « C'est fait » a un autre chiffre : 9, par
-  // habitude, la clorait sans qu'elle le veuille.
+  // Une question s'écarte toujours : la session l'apprend et ne la repose pas. Une tâche, non : 9, par habitude, arrêterait
+  // le travail de la session sans que la personne le veuille ; « Plus la peine » l'arrête, sous un autre chiffre.
   if (digit === 5 && isTodo(task)) return () => openDays($, task)
   if (digit === 6 && isHandable(task)) return () => bandAnswer($, task.id, undefined, false, true)
   if (digit === 8 && isTodo(task)) return () => bandAnswer($, task.id, undefined, true)
-  if (digit === 9 && task.isShared) return undefined
+  if (digit === 4 && isTodo(task)) return () => bandAnswer($, task.id, (drafts.get(answerKey(task.id)) ?? '').trim() || undefined, false, false, undefined, true)
+  if (digit === 9 && isTodo(task)) return undefined
   if (digit === 9) return () => bandAnswer($, task.id, task.status === 'to_you' ? NO_ANSWER : undefined)
   const label = digit >= 1 ? bandChoices(task)[digit - 1] : undefined
   if (label === undefined) return undefined
@@ -558,8 +558,8 @@ function dayControls($: any, e: any, task: Task, later: NonNullable<typeof putti
 const ANSWER_ROWS = 2
 
 // Les boutons d'une question ou d'une information, dans l'ordre du site : ses réponses, « 8. C'est fait »
-// (une tâche), « E. Répondre », « 6. Non, fais-le toi » (si permis), « 5. Plus tard » (une tâche) et
-// « 9. Écarter » (sauf à deux) ; à part, ce qui ne répond pas : « 7. Suivante », « A. Agrandir » (pas dans
+// et « 4. Plus la peine » (une tâche), « E. Répondre », « 6. Non, fais-le toi » (si permis), « 5. Plus tard » (une tâche) et
+// « 9. Écarter » (sauf une tâche) ; à part, ce qui ne répond pas : « 7. Suivante », « A. Agrandir » (pas dans
 // la vue d'ensemble, déjà agrandie) et « C. Annuler », seulement s'il y a une saisie à annuler. Les mêmes
 // dans le bandeau et dans la vue d'ensemble (isBig), qui seule a le champ de réponse.
 function bandControls($: any, e: any, task: Task, isBig: boolean) {
@@ -586,11 +586,13 @@ function bandControls($: any, e: any, task: Task, isBig: boolean) {
         <Button key={`band:${task.id}:${at}`} hotkey={String(at + 1)} label={`${at + 1}. ${label}`} onPress={press(at + 1)} />
       ))}
       {isTodo(task) && <Button key="band:done" hotkey="8" label={`8. ${DONE}`} onPress={press(8)} />}
+      {isTodo(task) && <Button key="band:moot" hotkey="4" label={`4. ${MOOT}`} onPress={press(4)} />}
       <Button key="band:respond" hotkey="e" label="E. Répondre" onPress={() => void bandRespond($, task.id)} />
       {isHandable(task) && <Button key="band:hand" hotkey="6" label={`6. ${HAND}`} onPress={press(6)} />}
       {isTodo(task) && <Button key="band:later" hotkey="5" label="5. Plus tard" onPress={press(5)} />}
-      {!task.isShared && <Button key="band:drop" hotkey="9" label="9. Écarter" onPress={press(9)} />}
+      {!isTodo(task) && <Button key="band:drop" hotkey="9" label="9. Écarter" onPress={press(9)} />}
     </Box>,
+    isBig && isTodo(task) && <Text key="band:moot:said" dimColor>{MOOT} : la tâche s'arrête, la session le sait.</Text>,
     <Box key="band:buttons" flexWrap="wrap">{aside}</Box>,
     isBig && <Input key={field} autoFocus label="Réponse" rows={ANSWER_ROWS}
       placeholder={answerHelp(task)}

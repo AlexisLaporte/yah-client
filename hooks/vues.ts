@@ -262,15 +262,17 @@ async function trySend($: any, one: BandGesture): Promise<Sent> {
 export const DONE = "C'est fait"
 export const HAND = 'Non, fais-le toi'
 const DONE_RESULT = 'Fait.'
+export const MOOT = 'Plus la peine'
 
 // Une demande à la personne est une tâche à faire, si elle est à deux ou sans réponses proposées ; sinon, une question à décider.
 export function isConfided(one: { isShared?: boolean; partner?: unknown; options?: string[] | null }): boolean {
   return !!one.isShared || !!one.partner || !one.options?.length
 }
 
-// Lu (une info), répondu (un choix ou un texte libre), écarté (NO_ANSWER) ou fait (isDone, une tâche) : le
+// Lu (une info), répondu (un choix ou un texte libre), écarté (NO_ANSWER), fait (isDone, une tâche) ou sans objet
+// (isMoot, une tâche : elle s'arrête, même à deux ; answer, ce que la personne y ajoute) : le
 // geste part à yah, canal bandeau, puis la réponse à la session, comme un tour.
-export async function bandAct($: any, id: number, answer: string | undefined, isDone = false, isHanded = false, putOffUntil?: string) {
+export async function bandAct($: any, id: number, answer: string | undefined, isDone = false, isHanded = false, putOffUntil?: string, isMoot = false) {
   const org = sessionOrg()
   const header = (await forPerson($)).find(one => one.id === id)
   if (!header) throw new Error(`${shortNumber(id)} n'est plus au bandeau.`)
@@ -281,16 +283,19 @@ export async function bandAct($: any, id: number, answer: string | undefined, is
   if (refused) throw new Error(refused)
   if ((await pendingHere($)).some(one => one.id === id)) throw new Error(`Ta réponse au ${shortNumber(id)} attend encore yah : elle repart seule.`)
   if (header.partner && answer === NO_ANSWER) throw new Error(`Une demande à deux ne s'écarte pas d'ici : réponds, ou « 8. ${DONE} » pour la clore.`)
-  if (isDone && !(header.kind === 'demande' && isConfided(header))) throw new Error(`Le ${shortNumber(id)} n'est pas une tâche : choisis une réponse, ou écarte-la.`)
+  if ((isDone || isMoot) && !(header.kind === 'demande' && isConfided(header))) throw new Error(`Le ${shortNumber(id)} n'est pas une tâche : choisis une réponse, ou écarte-la.`)
   const base = { org, id, key: crypto.randomUUID(), at: await $.clock.now(), subject: oneLine(header.subject, SUBJECT_MAX), upTo: body.last }
   // Le bouton choisi, par sa place parmi ceux que le bandeau montre.
   const choice = answer === undefined ? -1 : optionsOf(header).indexOf(answer)
   // « Lu » d'une demande rangée : elle se lit, comme une information ; un texte tapé y répond toujours.
   const isRead = header.kind === 'info' || (isPutOff(header) && (answer === undefined || answer === NO_ANSWER))
+  const moot = [`${MOOT}.`, answer].filter(Boolean).join(' ')
   const one: BandGesture = putOffUntil
     ? { ...base, gesture: 'putoff', said: 'Plus tard', until: putOffUntil }
     : isHanded
     ? { ...base, gesture: 'hand', said: HAND }
+    : isMoot
+    ? { ...base, gesture: 'close', said: moot, status: 'abandonnee', result: moot, version: header.version }
     : isRead
     ? { ...base, gesture: 'read', said: 'Lu' }
     : isDone
