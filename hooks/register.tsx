@@ -526,7 +526,7 @@ function dayControls($: any, e: any, task: Task, later: NonNullable<typeof putti
   if (later.until) {
     return [
       <Text key="band:day:read">Elle reviendra {longDay(later.until)}.</Text>,
-      <Box key="band:answers" flexWrap="wrap"><Button key="band:day:ok" hotkey="1" label="1. Confirmer" autoFocus={isBig} onPress={press(1)} /></Box>,
+      <Box key="band:answers" flexWrap="wrap"><Button key="band:day:ok" hotkey="1" label="1. Confirmer" autoFocus={isBig || undefined} onPress={press(1)} /></Box>,
       cancel,
     ]
   }
@@ -542,7 +542,7 @@ function dayControls($: any, e: any, task: Task, later: NonNullable<typeof putti
   return [
     <Box key="band:answers" flexWrap="wrap">
       {later.days.map((day, at) => (
-        <Button key={`band:day:${at}`} hotkey={String(at + 1)} label={`${at + 1}. ${day.label}`} autoFocus={isBig && at === 0} onPress={press(at + 1)} />
+        <Button key={`band:day:${at}`} hotkey={String(at + 1)} label={`${at + 1}. ${day.label}`} autoFocus={(isBig && at === 0) || undefined} onPress={press(at + 1)} />
       ))}
       <Button key="band:day:other" hotkey={String(later.days.length + 1)} label={`${later.days.length + 1}. Autre jour`} onPress={press(later.days.length + 1)} />
     </Box>,

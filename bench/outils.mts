@@ -90,7 +90,12 @@ const vues = await import(M + '/vues')
 const jours = await import(M + '/jours')
 const tasks = await import(M + '/tasks')
 // Chaque appel d'outil passe par runTool, comme dans une session, et il est chronométré (TEMPS à la fin).
-;(globalThis as any).h = (type: any, props: any, ...children: any[]) => ({ type, props: props ?? {}, children: children.flat(Infinity) })
+// Comme le moteur : un autoFocus à false fait refuser tout le dessin.
+function element(type: any, props: any, ...children: any[]) {
+  if (props && 'autoFocus' in props && props.autoFocus !== true && props.autoFocus !== undefined) throw new Error(`<${type} key="${props.key}"> autoFocus is true or absent`)
+  return { type, props: props ?? {}, children: children.flat(Infinity) }
+}
+;(globalThis as any).h = element
 ;(globalThis as any).React = { createElement: (globalThis as any).h, Fragment: 'Fragment' }
 const outilsMod: any = await import(M + '/outils')
 const regMod: any = await import(M + '/register.tsx')
@@ -384,7 +389,7 @@ try {
     check('archive : refuse un paramètre d\'une autre action', /archive/.test(await refusal(() => outils.taskTool($, { action: 'archive', subject: 'x' }))))
 
     // La vue, dans la liste dépliée
-    ;(globalThis as any).h = (type: any, props: any, ...children: any[]) => ({ type, props: props ?? {}, children: children.flat(Infinity) })
+    ;(globalThis as any).h = element
     ;(globalThis as any).React = { createElement: (globalThis as any).h, Fragment: 'Fragment' }
     const reg = await import(M + '/register.tsx')
     const { H } = await import(M + '/historique.tsx')
